@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.base.json",
+  "files": [],
+  "references": [
+    { "path": "./packages/credentials-store" },
+    { "path": "./packages/aishell-tokenhub" },
+    { "path": "./packages/aishell-credentials" },
+    { "path": "./packages/aishell-brand" }
+  ]
+}

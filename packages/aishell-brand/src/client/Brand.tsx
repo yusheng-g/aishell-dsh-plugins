@@ -1,0 +1,219 @@
+/**
+ * AI Shell brand occupants for the DSH browser brand slots.
+ *
+ * Three components replace the default DeepSeek fish mark with the AI Shell
+ * icon/logo, rendered through CSS modules so the SVG assets are inlined as
+ * data URIs (no runtime fetch, no flash of missing image).
+ */
+import type { SidebarBrandMarkOwnerProps } from '@deepseek-ai/dsh-client-ui-sidebar/client'
+import type { HeroBrandMarkOwnerProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import styles from './brand.module.css'
+
+// ── Hero headline patch ──────────────────────────────────────────────
+// DSH renders t('hero.headline') as <span>Into the Unknown</span> inside
+// .titleGroup. locale.register throws on duplicate namespaces, so we
+// patch the DOM via JS: replace the span's text with three colored spans
+// ("智联" blue, "华为云" huawei-red, "，部署零门槛" blue), then inject CSS
+// for animations. dsh-web skins use the same CSS-patch approach.
+
+const HERO_PATCH_CSS = [
+  '@keyframes aishell-title-float {',
+  '  0%, 100% { transform: none; }',
+  '  35% { transform: translateY(-2px); }',
+  '  70% { transform: translateY(1px); }',
+  '}',
+  '@keyframes aishell-gradient-flow {',
+  '  0%, 100% { background-position: 0% 50%; }',
+  '  50% { background-position: 100% 50%; }',
+  '}',
+  '@keyframes aishell-title-glow {',
+  '  0%, 100% { text-shadow: 0 0 0 transparent; }',
+  '  50% { text-shadow: 0 0 16px rgba(53, 137, 255, 0.5), 0 0 4px rgba(169, 38, 255, 0.3); }',
+  '}',
+  '@keyframes aishell-title-scale {',
+  '  0%, 100% { transform: scale(1); }',
+  '  50% { transform: scale(1.03); }',
+  '}',
+  '@keyframes aishell-logo-bob {',
+  '  0%, 100% { transform: none; }',
+  '  35% { transform: rotate(-4deg) translate(-0.4px, -0.9px); }',
+  '  70% { transform: rotate(1.6deg) translate(0.3px, 0.2px); }',
+  '}',
+  '[class*="headline"] [class*="titleGroup"] > span:first-child {',
+  '  font-size: 0;',
+  '}',
+  '[class*="headline"] [class*="titleGroup"] > span:first-child::after {',
+  "  content: '智联华为云，部署零门槛';",
+  '  display: inline-block;',
+  '  vertical-align: middle;',
+  '  white-space: nowrap;',
+  '  font-size: 26px;',
+  '  font-weight: 500;',
+  '  line-height: 32px;',
+  '  color: var(--dsw-alias-label-primary, #fff);',
+  '  transform-origin: center;',
+  '  transition: color 0.4s ease, background 0.6s ease;',
+  '}',
+  '@media (prefers-reduced-motion: no-preference) {',
+  '  [class*="headline"] [class*="titleGroup"] > span:first-child::after {',
+  '    animation: aishell-title-float 2s ease-in-out infinite;',
+  '  }',
+  '}',
+  '@media (hover: hover) and (prefers-reduced-motion: no-preference) {',
+  '  [class*="headline"] [class*="fishHitbox"]:hover ~ [class*="titleGroup"] > span:first-child::after,',
+  '  [class*="headline"] [class*="titleGroup"] > span:first-child:hover::after {',
+  '  background: linear-gradient(90deg, rgb(53, 137, 255), rgb(169, 38, 255), rgb(53, 137, 255));',
+  '  background-size: 200% 100%;',
+  '  -webkit-background-clip: text;',
+  '  background-clip: text;',
+  '  -webkit-text-fill-color: transparent;',
+  '  animation: aishell-title-float 1.4s ease-in-out infinite, aishell-gradient-flow 2s ease-in-out infinite, aishell-title-glow 1.4s ease-in-out infinite, aishell-title-scale 1.4s ease-in-out infinite;',
+  '  filter: brightness(1.1);',
+  '  }',
+  '  [class*="headline"] [class*="fishHitbox"]:hover [class*="fish"],',
+  '  [class*="headline"] [class*="fish"].aishell-logo-hover {',
+  '    animation: aishell-logo-bob 1.4s ease-in-out infinite;',
+  '  }',
+  '}',
+  '[class*="headline"] [class*="titleGroup"] > span:last-child {',
+  '  margin-top: -4px;',
+  '}',
+].join('\n')
+
+/** Inject the hero headline patch CSS once at module load. */
+function injectHeroPatchCss(): void {
+  if (typeof document === 'undefined' || document.querySelector('style[data-aishell-hero-patch]')) return
+  const tag = document.createElement('style')
+  tag.dataset.aishellHeroPatch = ''
+  tag.textContent = HERO_PATCH_CSS
+  document.head.appendChild(tag)
+}
+
+injectHeroPatchCss()
+
+/**
+ * JS hover bridge: CSS ~ only matches forward siblings, so hovering the
+ * title text cannot trigger the logo's animation (the logo sits before the
+ * title in DOM order). This adds a mouseenter/mouseleave listener on the
+ * title span that toggles a class on the logo to trigger its bob animation.
+ */
+function bridgeHeroHover(): void {
+  if (typeof document === 'undefined') return
+
+  const bridge = (root: ParentNode): void => {
+    const groups = root.querySelectorAll<HTMLElement>('[class*="titleGroup"]')
+    for (const group of groups) {
+      const titleSpan = group.children[0] as HTMLElement | undefined
+      if (!titleSpan || titleSpan.dataset.aishellHoverBridged === 'true') continue
+      titleSpan.dataset.aishellHoverBridged = 'true'
+      titleSpan.addEventListener('mouseenter', () => {
+        const headline = titleSpan.closest('[class*="headline"]')
+        const fish = headline?.querySelector<HTMLElement>('[class*="fish"]')
+        fish?.classList.add('aishell-logo-hover')
+      })
+      titleSpan.addEventListener('mouseleave', () => {
+        const headline = titleSpan.closest('[class*="headline"]')
+        const fish = headline?.querySelector<HTMLElement>('[class*="fish"]')
+        fish?.classList.remove('aishell-logo-hover')
+      })
+    }
+  }
+
+  bridge(document)
+  const observer = new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      for (const node of m.addedNodes) {
+        if (node.nodeType === 1) bridge(node as ParentNode)
+      }
+    }
+  })
+  observer.observe(document.body, { childList: true, subtree: true })
+}
+
+bridgeHeroHover()
+
+/** Package version baked in at build time by shared/tsdown.client.ts. */
+declare const __AISHELL_DSH_VERSION__: string
+
+/**
+ * Render the AI Shell mark with the presentation requested by its host surface.
+ * Used in both the expanded sidebar brand row and the collapsed rail.
+ */
+export function AishellBrandMark({ size }: SidebarBrandMarkOwnerProps) {
+  return (
+    <span
+      className={styles.mark}
+      style={{ width: size, height: size }}
+      role="img"
+      aria-label="AI Shell"
+    />
+  )
+}
+
+/**
+ * Render the AI Shell name with a version badge in the top-right corner,
+ * matching DSH's native `.buildVersion` badge style.
+ */
+export function AishellBrandName() {
+  return (
+    <span className={styles.name} role="img" aria-label="AI Shell">
+      <span className={styles.version}>{__AISHELL_DSH_VERSION__ || 'dev'}</span>
+    </span>
+  )
+}
+
+/**
+ * Render the AI Shell mark for the blank-session hero. Inherits the host's
+ * className for surrounding mark geometry (e.g. centering).
+ */
+export function AishellHeroBrandMark({ size, className }: HeroBrandMarkOwnerProps) {
+  return (
+    <span
+      className={`${styles.mark} ${className ?? ''}`.trim()}
+      style={{ width: size, height: size }}
+      role="img"
+      aria-label="AI Shell"
+    />
+  )
+}
+
+/**
+ * Insert "Powered by deepseek-harness" below the hero headline, centered
+ * inside .stack. Uses a MutationObserver because the hero mounts/unmounts
+ * as the user navigates between sessions.
+ */
+function injectPoweredBy(): void {
+  if (typeof document === 'undefined') return
+
+  const insert = (root: ParentNode): void => {
+    const stacks = root.querySelectorAll<HTMLElement>('[class*="stack"]')
+    for (const stack of stacks) {
+      // Only insert into the hero .stack (it contains a .headline).
+      if (!stack.querySelector('[class*="headline"]')) continue
+      if (stack.querySelector('[data-aishell-powered-by]')) continue
+      const label = document.createElement('div')
+      label.dataset.aishellPoweredBy = ''
+      label.style.cssText = 'text-align:center;font-size:11px;font-weight:400;line-height:16px;color:var(--dsw-alias-label-quaternary, #999);user-select:none;white-space:nowrap;'
+      label.textContent = 'Powered by deepseek-harness'
+      // Insert after the headline (first child of .stack).
+      const headline = stack.querySelector('[class*="headline"]')
+      if (headline && headline.nextSibling) {
+        stack.insertBefore(label, headline.nextSibling)
+      } else {
+        stack.appendChild(label)
+      }
+    }
+  }
+
+  insert(document)
+  const observer = new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      for (const node of m.addedNodes) {
+        if (node.nodeType === 1) insert(node as ParentNode)
+      }
+    }
+  })
+  observer.observe(document.body, { childList: true, subtree: true })
+}
+
+injectPoweredBy()

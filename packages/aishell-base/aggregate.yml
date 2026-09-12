@@ -1,0 +1,14 @@
+# Aggregate manifest for the aishell base bundle.
+# patchFrom: child packages whose cordis.patch.yml insert rows are merged into
+#   this bundle's patch (row ids namespaced aishell-* so the bundle coexists
+#   with standalone installs of the same package).
+# deps: child packages written into this package's dependencies as workspace:*.
+patchFrom:
+  - ../aishell-tokenhub
+  - ../aishell-credentials
+  - ../aishell-brand
+deps:
+  - ../credentials-store
+  - ../aishell-tokenhub
+  - ../aishell-credentials
+  - ../aishell-brand

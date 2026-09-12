@@ -1,0 +1,77 @@
+/**
+ * Credential storage abstraction for aishell DSH plugins.
+ *
+ * Upper layers (aishell-tokenhub's adapter, aishell-credentials' host half)
+ * call {@link createCredentialsStore} and get a {@link CredentialsStore} —
+ * they never learn which backend is serving. The factory probes backends in
+ * priority order (OS keyring first, process memory last) and returns the
+ * first that answers. New backends (fingerprint + encrypted file, etc.) slot
+ * into the chain without touching callers.
+ *
+ * This is a tool library, not a DSH plugin — no `dsh.client`, no
+ * `cordis.patch.yml`, no `apply`. DSH's own `ctx.credentials` is untouched;
+ * user-configured models and `.credentials.yaml` keep working.
+ *
+ * @module @huaweicloud/aishell-dsh-credentials-store
+ */
+
+import { KeyringBackend } from './backends/keyring.ts'
+import { FingerprintBackend } from './backends/fingerprint.ts'
+import { MemoryBackend } from './backends/memory.ts'
+
+/** Options shared by every backend / the factory. */
+export interface CredentialsStoreConfig {
+  /**
+   * Backend-scoped identity. For the OS-keyring backend this is the keyring
+   * service name; every entry is stored under `new Entry(service, account)`.
+   * Defaults to `'aishell-dsh'`.
+   */
+  readonly service?: string
+}
+
+/**
+ * Read/write a named credential. Backends are synchronous and per-call — no
+ * cache, so a credential changed from outside is visible on the next `get`.
+ * Absent credentials read as `undefined` / `has === false`; a backend that
+ * cannot serve (e.g. no D-Bus secret service) degrades the same way rather
+ * than throwing on read.
+ */
+export interface CredentialsStore {
+  /** Read one credential; `undefined` when absent or backend unavailable. */
+  get(account: string): string | undefined
+  /** Store one credential. Rejects an empty value; throws on backend errors. */
+  set(account: string, value: string): void
+  /** Remove one credential; absent is a no-op. Throws on backend errors. */
+  delete(account: string): void
+  /** Whether a credential is currently stored; `false` when absent or backend unavailable. */
+  has(account: string): boolean
+}
+
+/**
+ * Probe backends in priority order and return the first that answers.
+ *
+ * Priority: OS keyring (durable, cross-process) → machine-fingerprint
+ * encrypted file (durable, same-machine) → process memory (volatile,
+ * last resort). A backend that cannot initialize — no D-Bus secret service
+ * on a headless Linux box, keychain locked, etc. — is skipped, not fatal.
+ *
+ * @param config - optional service name override.
+ * @returns the highest-priority backend that could initialize.
+ */
+export function createCredentialsStore(config: CredentialsStoreConfig = {}): CredentialsStore {
+  try {
+    return new KeyringBackend(config)
+  } catch {
+    // OS keyring unavailable — try the fingerprint file backend.
+  }
+  try {
+    return new FingerprintBackend(config)
+  } catch {
+    // Machine fingerprint unavailable (no machine ID) — fall back to memory.
+  }
+  return new MemoryBackend(config)
+}
+
+export { KeyringBackend } from './backends/keyring.ts'
+export { FingerprintBackend } from './backends/fingerprint.ts'
+export { MemoryBackend } from './backends/memory.ts'

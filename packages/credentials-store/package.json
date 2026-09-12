@@ -1,0 +1,28 @@
+{
+  "name": "@huaweicloud/aishell-dsh-credentials-store",
+  "description": "Credential storage abstraction for aishell DSH plugins (OS keyring with memory fallback)",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:bundle": "tsdown"
+  },
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    }
+  },
+  "files": [
+    "lib/index.js",
+    "lib/backends/*.js",
+    "lib/types/**/*.d.ts"
+  ],
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@napi-rs/keyring": "^2.0.0",
+    "node-machine-id": "^1.1.12"
+  }
+}

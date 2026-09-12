@@ -1,0 +1,26 @@
+{
+  "name": "@huaweicloud/aishell-dsh-base",
+  "description": "aishell DSH profile base layer — aggregates aishell plugin packages over dsh-base",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-base": ">=0.1.6-alpha.2"
+  },
+  "files": [
+    "cordis.patch.yml",
+    "aggregate.yml"
+  ],
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@huaweicloud/aishell-dsh-credentials-store": "workspace:*",
+    "@huaweicloud/aishell-dsh-tokenhub": "workspace:*",
+    "@huaweicloud/aishell-dsh-client-credentials": "workspace:*",
+    "@huaweicloud/aishell-dsh-brand": "workspace:*"
+  }
+}

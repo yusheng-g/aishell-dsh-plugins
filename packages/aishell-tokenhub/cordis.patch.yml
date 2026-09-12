@@ -1,0 +1,7 @@
+# aishell-tokenhub bundle patch: inserts the TokenHub gateway LLM adapter.
+# Install standalone: `dsh plugin --profile <name> add link:<repo>/packages/aishell-tokenhub`
+# The single row mounts the host half (LLM adapter reading AK/SK from the
+# credential store). Credentials are managed by aishell-credentials.
+- insert:
+    - id: aishell-tokenhub
+      name: '@huaweicloud/aishell-dsh-tokenhub'

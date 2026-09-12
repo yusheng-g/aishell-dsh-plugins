@@ -1,0 +1,186 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { CredentialsStore } from '@huaweicloud/aishell-dsh-credentials-store'
+
+// Mock keyring
+const { keyringStore } = vi.hoisted(() => ({ keyringStore: new Map<string, string>() }))
+
+vi.mock('@napi-rs/keyring', () => {
+  class MockEntry {
+    constructor(private readonly service: string, private readonly account: string) {}
+    private key(): string { return `${this.service}:${this.account}` }
+    setPassword(value: string): void { keyringStore.set(this.key(), value) }
+    getPassword(): string | null { return keyringStore.get(this.key()) ?? null }
+    deletePassword(): void { keyringStore.delete(this.key()) }
+  }
+  return { Entry: MockEntry }
+})
+
+// Mock fetch
+const fetchMock = vi.fn()
+vi.stubGlobal('fetch', fetchMock)
+
+const { createCredentialsStore } = await import('@huaweicloud/aishell-dsh-credentials-store')
+const { GatewayAdapter } = await import('../src/adapter.ts')
+
+const BASE_URL = 'https://test.example.com/v2'
+
+function makeAdapter(opts?: { noCredentials?: boolean }): GatewayAdapter {
+  const keyring = createCredentialsStore({ service: 'aishell-dsh' })
+  if (!opts?.noCredentials) {
+    keyring.set('HW_ACCESS_KEY', 'test-ak')
+    keyring.set('HW_SECRET_KEY', 'test-sk')
+  }
+  return new GatewayAdapter({ baseUrl: BASE_URL, keyring })
+}
+
+/** Build a fake SSE ReadableStream from data payloads. */
+function sseStream(payloads: string[]): ReadableStream<BufferSource> {
+  const encoder = new TextEncoder()
+  const chunks = payloads.map(p => `data: ${p}\n\n`).join('')
+  return new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode(chunks))
+      controller.close()
+    },
+  })
+}
+
+const baseOptions: GenerateOptions = {
+  provider: 'aishell',
+  model: 'glm-5.2',
+  messages: [{ id: 'm1', role: 'user', source: { kind: 'human' }, content: [{ type: 'text', text: 'hello' }] }],
+}
+
+describe('GatewayAdapter — providerInfo / resolveModel', () => {
+  it('providerInfo returns AI Shell', () => {
+    const adapter = makeAdapter()
+    expect(adapter.providerInfo('aishell')).toEqual({ id: 'aishell', name: 'AI Shell' })
+  })
+
+  it('resolveModel returns basic info', async () => {
+    const adapter = makeAdapter()
+    const info = await adapter.resolveModel('aishell', 'glm-5.2')
+    expect(info).toEqual({
+      provider: 'aishell',
+      id: 'glm-5.2',
+      name: 'glm-5.2',
+      inputModalities: ['text'],
+    })
+  })
+})
+
+describe('GatewayAdapter — listModels', () => {
+  beforeEach(() => {
+    keyringStore.clear()
+    fetchMock.mockReset()
+  })
+
+  it('GETs /models with AK/SK signing', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ data: [{ id: 'glm-5.2' }, { id: 'glm-5.1' }] }),
+    })
+    const adapter = makeAdapter()
+    const models = await adapter.listModels('aishell')
+    expect(models).toHaveLength(2)
+    expect(models[0]).toEqual({ provider: 'aishell', id: 'glm-5.2', name: 'glm-5.2', inputModalities: ['text'] })
+
+    expect(fetchMock).toHaveBeenCalledOnce()
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe(`${BASE_URL}/models`)
+    expect(init.method).toBe('GET')
+    // Authorization must be SDK-HMAC-SHA256, not Bearer
+    expect(init.headers.Authorization).toMatch(/^SDK-HMAC-SHA256 /)
+  })
+
+  it('returns empty array on fetch error', async () => {
+    fetchMock.mockRejectedValueOnce(new Error('network'))
+    const adapter = makeAdapter()
+    const models = await adapter.listModels('aishell')
+    expect(models).toEqual([])
+  })
+
+  it('returns empty array on non-ok response', async () => {
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 403 })
+    const adapter = makeAdapter()
+    const models = await adapter.listModels('aishell')
+    expect(models).toEqual([])
+  })
+})
+
+describe('GatewayAdapter — stream', () => {
+  beforeEach(() => {
+    keyringStore.clear()
+    fetchMock.mockReset()
+  })
+
+  it('POSTs /chat/completions with AK/SK signing (not Bearer)', async () => {
+    const adapter = makeAdapter()
+    const ssePayloads = [
+      JSON.stringify({ choices: [{ delta: { content: 'Hello' } }] }),
+      JSON.stringify({ choices: [{ finish_reason: 'stop' }] }),
+      '[DONE]',
+    ]
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      body: sseStream(ssePayloads),
+      text: async () => '',
+    })
+
+    const chunks: StreamChunk[] = []
+    for await (const chunk of adapter.stream(baseOptions)) {
+      chunks.push(chunk)
+    }
+
+    expect(fetchMock).toHaveBeenCalledOnce()
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe(`${BASE_URL}/chat/completions`)
+    expect(init.method).toBe('POST')
+    // Authorization must be SDK-HMAC-SHA256, not Bearer
+    expect(init.headers.Authorization).toMatch(/^SDK-HMAC-SHA256 /)
+    expect(init.headers.Authorization).not.toContain('Bearer')
+    // x-sdk-date must be present
+    expect(init.headers['x-sdk-date']).toBeTruthy()
+
+    const types = chunks.map(c => c.type)
+    expect(types[types.length - 1]).toBe('finish')
+  })
+
+  it('throws MISSING_CREDENTIAL when no AK/SK', async () => {
+    const emptyKeyring = { get: () => undefined, set: () => {}, delete: () => {}, has: () => false } as unknown as CredentialsStore
+    const adapter = new GatewayAdapter({ baseUrl: BASE_URL, keyring: emptyKeyring })
+    await expect(adapter.stream(baseOptions).next()).rejects.toThrow('HW_ACCESS_KEY and HW_SECRET_KEY not found')
+  })
+
+  it('throws PROVIDER_ERROR on non-ok response', async () => {
+    const adapter = makeAdapter()
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 403, text: async () => 'forbidden' })
+    await expect(adapter.stream(baseOptions).next()).rejects.toThrow('gateway returned 403')
+  })
+})
+
+describe('GatewayAdapter — STS token', () => {
+  beforeEach(() => {
+    keyringStore.clear()
+    fetchMock.mockReset()
+  })
+
+  it('includes x-sdk-security-token header when STS token is stored', async () => {
+    const keyring = createCredentialsStore({ service: 'aishell-dsh' })
+    keyring.set('HW_ACCESS_KEY', 'test-ak')
+    keyring.set('HW_SECRET_KEY', 'test-sk')
+    keyring.set('HW_SECURITY_TOKEN', 'test-sts-token')
+    const adapter = new GatewayAdapter({ baseUrl: BASE_URL, keyring })
+
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      body: sseStream([JSON.stringify({ choices: [{ finish_reason: 'stop' }] }), '[DONE]']),
+      text: async () => '',
+    })
+    for await (const _ of adapter.stream(baseOptions)) { void _ }
+
+    const init = fetchMock.mock.calls[0]![1]
+    expect(init.headers['x-sdk-security-token']).toBe('test-sts-token')
+  })
+})
