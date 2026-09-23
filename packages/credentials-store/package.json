@@ -8,17 +8,18 @@
     "build:bundle": "tsdown"
   },
   "main": "lib/index.js",
-  "types": "lib/types/index.d.ts",
+  "types": "lib/index.d.ts",
   "exports": {
     ".": {
-      "types": "./lib/types/index.d.ts",
+      "types": "./lib/index.d.ts",
       "default": "./lib/index.js"
     }
   },
   "files": [
     "lib/index.js",
-    "lib/backends/*.js",
-    "lib/types/**/*.d.ts"
+    "lib/index.d.ts",
+    "lib/index.js.map",
+    "lib/index.d.ts.map"
   ],
   "license": "Apache-2.0",
   "dependencies": {

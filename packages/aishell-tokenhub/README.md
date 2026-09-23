@@ -41,7 +41,7 @@ dsh plugin --profile <name> add @huaweicloud/aishell-dsh-base
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `baseUrl` | `string?` | `https://devstation.myhuaweicloud.com/v2` | Chat API base URL. `/chat/completions` and `/models` are appended. |
+| `baseUrl` | `string?` | `https://api.aishell.openbuildlab.com` | Chat API base URL. `/chat/completions` and `/models` are appended. |
 | `keyringService` | `string?` | `aishell-dsh` | Credential store service name. |
 
 ## Storing credentials

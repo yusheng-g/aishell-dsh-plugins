@@ -27,6 +27,13 @@ export interface CredentialsStoreConfig {
    * Defaults to `'aishell-dsh'`.
    */
   readonly service?: string
+  /**
+   * Explicit directory for the fingerprint encrypted-file backend. When set,
+   * overrides the default `$DSH_HOME/credentials` resolution. Callers rarely
+   * need this — the host's `DSH_HOME` already places credentials alongside
+   * its other data.
+   */
+  readonly credentialsDir?: string
 }
 
 /**

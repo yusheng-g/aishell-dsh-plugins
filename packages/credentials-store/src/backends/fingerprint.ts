@@ -59,8 +59,29 @@ function fingerprintDecrypt(data: Buffer): string {
 }
 
 /**
+ * Resolve the directory holding the encrypted credentials file.
+ *
+ * Priority: an explicit `config.credentialsDir` override → the host's
+ * `DSH_HOME` (so credentials live alongside the rest of that host's data —
+ * `~/.aishell/credentials` for the desktop app, `~/.dsh/credentials` for the
+ * dsh CLI) → a standalone `~/.aishell-dsh` fallback for headless / library
+ * use where no DSH host is involved.
+ *
+ * The `service` config still names the keyring service (and the fallback
+ * directory name when neither `credentialsDir` nor `DSH_HOME` is set).
+ */
+function resolveCredentialsDir(config: CredentialsStoreConfig): string {
+  if (config.credentialsDir !== undefined) return config.credentialsDir
+  const dshHome = process.env.DSH_HOME
+  if (dshHome !== undefined && dshHome.trim() !== '') return join(dshHome, 'credentials')
+  const dirName = config.service ?? 'aishell-dsh'
+  return join(homedir(), `.${dirName}`)
+}
+
+/**
  * Encrypted-file {@link CredentialsStore}. Each account is one entry in a
- * single JSON map, encrypted as one file at `~/.aishell-dsh/credentials.enc`.
+ * single JSON map, encrypted as one file under the resolved credentials
+ * directory (`$DSH_HOME/credentials/credentials.enc` by default).
  *
  * Construction probes the machine ID + crypto — if `node-machine-id` cannot
  * resolve a UUID, construction throws and the factory falls back to
@@ -69,41 +90,40 @@ function fingerprintDecrypt(data: Buffer): string {
 export class FingerprintBackend implements CredentialsStore {
   private readonly filePath: string
   private readonly fileDir: string
-  /** Decrypted cache: loaded on first access, updated on writes. */
-  private cache: Map<string, string> | undefined
 
   constructor(config: CredentialsStoreConfig = {}) {
-    const dirName = config.service ?? 'aishell-dsh'
-    this.fileDir = join(homedir(), `.${dirName}`)
+    this.fileDir = resolveCredentialsDir(config)
     this.filePath = join(this.fileDir, 'credentials.enc')
     // Probe: deriveKey exercises node-machine-id. If it throws, the factory
     // falls back to MemoryBackend.
     deriveKey()
   }
 
-  /** Load + decrypt the file into the cache (or empty map if no file). */
+  /**
+   * Load + decrypt the file into a fresh map. Not cached — credentials are
+   * read, used, and dropped so plaintext does not linger in memory between
+   * operations. The file I/O + scrypt decrypt per call is acceptable: this is
+   * not a hot path (once per chat request, not per token).
+   */
   private load(): Map<string, string> {
-    if (this.cache !== undefined) return this.cache
-    if (!existsSync(this.filePath)) {
-      this.cache = new Map()
-      return this.cache
-    }
+    if (!existsSync(this.filePath)) return new Map()
     try {
       const encrypted = readFileSync(this.filePath)
       const plaintext = fingerprintDecrypt(encrypted)
-      this.cache = new Map(Object.entries(JSON.parse(plaintext) as Record<string, string>))
+      return new Map(Object.entries(JSON.parse(plaintext) as Record<string, string>))
     } catch {
       // Corrupted or wrong machine — treat as empty.
-      this.cache = new Map()
+      return new Map()
     }
-    return this.cache
   }
 
-  /** Encrypt + write the cache to disk. */
-  private persist(): void {
-    const plaintext = JSON.stringify(Object.fromEntries(this.cache ?? new Map()))
-    mkdirSync(this.fileDir, { recursive: true })
-    writeFileSync(this.filePath, fingerprintEncrypt(plaintext))
+  /** Encrypt + write the map to disk with owner-only permissions. */
+  private persist(entries: Map<string, string>): void {
+    const plaintext = JSON.stringify(Object.fromEntries(entries))
+    mkdirSync(this.fileDir, { recursive: true, mode: 0o700 })
+    // Write owner-only (0600); on platforms that ignore the mode (Windows)
+    // the file is still encrypted, and ACLs inherit from the profile dir.
+    writeFileSync(this.filePath, fingerprintEncrypt(plaintext), { mode: 0o600 })
   }
 
   get(account: string): string | undefined {
@@ -112,14 +132,15 @@ export class FingerprintBackend implements CredentialsStore {
 
   set(account: string, value: string): void {
     if (value.length === 0) throw new Error('credential value must be non-empty')
-    this.load().set(account, value)
-    this.persist()
+    const entries = this.load()
+    entries.set(account, value)
+    this.persist(entries)
   }
 
   delete(account: string): void {
-    const cache = this.load()
-    if (cache.delete(account)) {
-      this.persist()
+    const entries = this.load()
+    if (entries.delete(account)) {
+      this.persist(entries)
     }
   }
 

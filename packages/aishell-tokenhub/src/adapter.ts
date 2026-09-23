@@ -17,7 +17,9 @@ import type {
   GenerateOptions,
   LlmModelInfo,
   LlmProviderInfo,
+  LlmReasoningEffortInfo,
   LlmResolvedModelInfo,
+  ModelModality,
   StreamChunk,
 } from '@deepseek-ai/dsh-llm'
 import type { CredentialsStore } from '@huaweicloud/aishell-dsh-credentials-store'
@@ -25,11 +27,11 @@ import { serializeRequest } from './serialize.ts'
 import { translate } from './translate.ts'
 import { parseSse } from './sse.ts'
 import { type SignCredentials, sign } from './signer.ts'
-import type { WireModelList } from './types.ts'
+import type { WireModel, WireModelList } from './types.ts'
 
 /** Adapter construction options. */
 export interface GatewayAdapterOptions {
-  /** Chat API base URL (e.g. `https://devstation.myhuaweicloud.com/v2`). */
+  /** Chat API base URL (e.g. `https://api.aishell.openbuildlab.com`). */
   readonly baseUrl: string
   /** Credential store for reading AK/SK. */
   readonly keyring: CredentialsStore
@@ -40,7 +42,23 @@ const AK_ACCOUNT = 'HW_ACCESS_KEY'
 const SK_ACCOUNT = 'HW_SECRET_KEY'
 const TOKEN_ACCOUNT = 'HW_SECURITY_TOKEN'
 
+/**
+ * Map the gateway's `modalities` array (e.g. `["text","image"]`) to DSH's
+ * `ModelModality` vocabulary. DSH currently defines only `'text' | 'image'`;
+ * other modalities (audio, video) are dropped — the gateway still accepts
+ * them, but the harness catalog cannot advertise them.
+ */
+function mapModalities(modalities: readonly string[] | undefined): { inputModalities: readonly ModelModality[] } | Record<string, never> {
+  if (modalities === undefined || modalities.length === 0) return {}
+  const mapped = modalities.filter((m): m is ModelModality => m === 'text' || m === 'image')
+  return mapped.length > 0 ? { inputModalities: mapped } : {}
+}
+
 export class GatewayAdapter extends LlmAdapter {
+  /** Cached /models response (TTL-bounded so credential changes eventually refresh). */
+  private modelsCache: { promise: Promise<readonly WireModel[]>; expires: number } | undefined
+  private static readonly MODELS_TTL_MS = 60_000
+
   constructor(private readonly opts: GatewayAdapterOptions) {
     super()
   }
@@ -49,33 +67,66 @@ export class GatewayAdapter extends LlmAdapter {
     return { id: provider, name: 'AI Shell' }
   }
 
-  override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
-    try {
+  /**
+   * Fetch the raw wire models from `/models`, cached for a short TTL so
+   * `listModels` and `resolveModel` don't each sign a separate request.
+   * Returns `[]` on any failure (missing credentials, network, non-ok) so
+   * the provider still registers — the user can type a model ID manually.
+   */
+  private async fetchWireModels(): Promise<readonly WireModel[]> {
+    const now = Date.now()
+    if (this.modelsCache !== undefined && this.modelsCache.expires > now) {
+      return this.modelsCache.promise
+    }
+    const promise = (async () => {
       const response = await this.signedFetch('/models', 'GET', undefined, undefined)
       if (!response.ok) return []
       const json = await response.json() as WireModelList
-      return (json.data ?? []).map(m => ({
-        provider,
-        id: m.id,
-        name: m.id,
-        inputModalities: ['text'],
-      }))
-    } catch {
-      // Credentials missing or network error — return empty so the provider
-      // still registers; the user can type a model ID manually.
-      return []
-    }
+      return json.data ?? []
+    })().catch(() => [] as readonly WireModel[])
+    this.modelsCache = { promise, expires: now + GatewayAdapter.MODELS_TTL_MS }
+    return promise
+  }
+
+  override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
+    const wireModels = await this.fetchWireModels()
+    return wireModels.map(m => ({
+      provider,
+      id: m.id,
+      name: m.id,
+      ...mapModalities(m.modalities),
+    }))
   }
 
   override async resolveModel(
     provider: string,
     model: string,
   ): Promise<LlmResolvedModelInfo> {
-    return {
+    const wireModels = await this.fetchWireModels()
+    const wire = wireModels.find(m => m.id === model)
+    const base = {
       provider,
       id: model,
       name: model,
-      inputModalities: ['text'],
+      ...mapModalities(wire?.modalities),
+    }
+    if (wire === undefined) return base
+
+    const contextWindow = wire.limits?.context_window
+    const maxCompletion = wire.limits?.max_completion_tokens
+    const efforts = wire.reasoning_effort
+
+    return {
+      ...base,
+      ...(typeof contextWindow === 'number' && contextWindow > 0
+        ? { context: { contextWindow } }
+        : {}),
+      ...(typeof maxCompletion === 'number' && maxCompletion > 0
+        ? { defaultMaxTokens: maxCompletion }
+        : {}),
+      ...(Array.isArray(efforts) && efforts.length > 0
+        ? { reasoning: { efforts: efforts.map(e => ({ id: e, name: e }) as LlmReasoningEffortInfo) } }
+        : {}),
     }
   }
 

@@ -21,14 +21,14 @@ export type { GatewayAdapter, GatewayAdapterOptions } from './adapter.ts'
 
 /** Plugin config. */
 export interface Config {
-  /** Chat API base URL. Default: the public devstation gateway. */
+  /** Chat API base URL. Default: the public aishell gateway. */
   readonly baseUrl?: string
   /** Credential store service name; defaults to `'aishell-dsh'`. */
   readonly keyringService?: string
 }
 
 /** Default chat API base URL. */
-const DEFAULT_BASE_URL = 'https://devstation.myhuaweicloud.com/v2'
+const DEFAULT_BASE_URL = 'https://api.aishell.openbuildlab.com'
 
 export const name = 'aishell-tokenhub'
 export const inject = ['llm']

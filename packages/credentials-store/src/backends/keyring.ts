@@ -11,31 +11,51 @@
  * the store is unavailable.
  */
 
-import { Entry } from '@napi-rs/keyring'
+import { createRequire } from 'node:module'
 import type { CredentialsStore, CredentialsStoreConfig } from '../index.ts'
+
+// Lazily resolved so a missing native binding (the known @napi-rs optional-deps
+// bug, or a platform with no prebuilt binary) throws inside the constructor
+// probe — where createCredentialsStore's try/catch catches it and falls back
+// to FingerprintBackend — instead of crashing at module-load time.
+const require = createRequire(import.meta.url)
+type KeyringEntry = {
+  getPassword: () => string | null
+  setPassword: (value: string) => void
+  deletePassword: () => void
+}
+type KeyringModule = { Entry: new (service: string, account: string) => KeyringEntry }
+let keyringModule: KeyringModule | undefined
+
+function loadKeyring(): KeyringModule {
+  if (keyringModule === undefined) keyringModule = require('@napi-rs/keyring') as KeyringModule
+  return keyringModule
+}
 
 /**
  * OS-keyring {@link CredentialsStore}. Constructed with a shared service name;
  * every entry is stored under `new Entry(service, account)`.
  *
- * Construction probes the keyring once — if the native module cannot reach a
- * secret service it throws, and {@link createCredentialsStore} falls back to
- * {@link MemoryBackend}.
+ * Construction probes the keyring once — if the native module cannot be loaded
+ * (no prebuilt binding for this platform) or cannot reach a secret service it
+ * throws, and {@link createCredentialsStore} falls back to the next backend.
  */
 export class KeyringBackend implements CredentialsStore {
   private readonly serviceName: string
+  private readonly Entry: new (service: string, account: string) => KeyringEntry
 
   constructor(config: CredentialsStoreConfig = {}) {
     this.serviceName = config.service ?? 'aishell-dsh'
+    this.Entry = loadKeyring().Entry
     // Probe: a getPassword on a throwaway account exercises the native path.
     // If the secret service is absent this throws (D-Bus error, etc.), which
-    // the factory catches to fall back to the memory backend.
-    new Entry(this.serviceName, '__probe__').getPassword()
+    // the factory catches to fall back to the fingerprint backend.
+    new this.Entry(this.serviceName, '__probe__').getPassword()
   }
 
   get(account: string): string | undefined {
     try {
-      const value = new Entry(this.serviceName, account).getPassword()
+      const value = new this.Entry(this.serviceName, account).getPassword()
       return value ?? undefined
     } catch {
       return undefined
@@ -44,12 +64,12 @@ export class KeyringBackend implements CredentialsStore {
 
   set(account: string, value: string): void {
     if (value.length === 0) throw new Error('credential value must be non-empty')
-    new Entry(this.serviceName, account).setPassword(value)
+    new this.Entry(this.serviceName, account).setPassword(value)
   }
 
   delete(account: string): void {
     try {
-      new Entry(this.serviceName, account).deletePassword()
+      new this.Entry(this.serviceName, account).deletePassword()
     } catch (error: unknown) {
       // deletePassword on an absent entry may throw on some backends;
       // treat that as a no-op rather than an error.
@@ -61,7 +81,7 @@ export class KeyringBackend implements CredentialsStore {
 
   has(account: string): boolean {
     try {
-      return new Entry(this.serviceName, account).getPassword() !== null
+      return new this.Entry(this.serviceName, account).getPassword() !== null
     } catch {
       return false
     }

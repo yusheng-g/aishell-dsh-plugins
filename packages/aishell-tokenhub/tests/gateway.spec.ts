@@ -58,15 +58,37 @@ describe('GatewayAdapter — providerInfo / resolveModel', () => {
     expect(adapter.providerInfo('aishell')).toEqual({ id: 'aishell', name: 'AI Shell' })
   })
 
-  it('resolveModel returns basic info', async () => {
+  it('resolveModel returns identity-only when /models fails', async () => {
+    fetchMock.mockRejectedValueOnce(new Error('network'))
     const adapter = makeAdapter()
-    const info = await adapter.resolveModel('aishell', 'glm-5.2')
+    const info = await adapter.resolveModel('aishell', 'unknown-model')
     expect(info).toEqual({
       provider: 'aishell',
-      id: 'glm-5.2',
-      name: 'glm-5.2',
-      inputModalities: ['text'],
+      id: 'unknown-model',
+      name: 'unknown-model',
     })
+  })
+
+  it('resolveModel passes context window + reasoning from /models', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        data: [{
+          id: 'glm-5.3-flash',
+          modalities: ['text', 'image'],
+          reasoning_effort: ['low', 'medium', 'high'],
+          limits: { context_window: 1048576, max_completion_tokens: 131072 },
+        }],
+      }),
+    })
+    const adapter = makeAdapter()
+    const info = await adapter.resolveModel('aishell', 'glm-5.3-flash')
+    expect(info.id).toBe('glm-5.3-flash')
+    expect(info.inputModalities).toEqual(['text', 'image'])
+    expect(info.context).toEqual({ contextWindow: 1048576 })
+    expect(info.defaultMaxTokens).toBe(131072)
+    expect(info.reasoning?.efforts).toHaveLength(3)
+    expect(info.reasoning?.efforts[0]).toEqual({ id: 'low', name: 'low' })
   })
 })
 
@@ -76,15 +98,21 @@ describe('GatewayAdapter — listModels', () => {
     fetchMock.mockReset()
   })
 
-  it('GETs /models with AK/SK signing', async () => {
+  it('GETs /models with AK/SK signing, passes modalities', async () => {
     fetchMock.mockResolvedValueOnce({
       ok: true,
-      json: async () => ({ data: [{ id: 'glm-5.2' }, { id: 'glm-5.1' }] }),
+      json: async () => ({
+        data: [
+          { id: 'glm-5.3-flash', modalities: ['text', 'image'] },
+          { id: 'glm-5.2', modalities: ['text'] },
+        ],
+      }),
     })
     const adapter = makeAdapter()
     const models = await adapter.listModels('aishell')
     expect(models).toHaveLength(2)
-    expect(models[0]).toEqual({ provider: 'aishell', id: 'glm-5.2', name: 'glm-5.2', inputModalities: ['text'] })
+    expect(models[0]).toEqual({ provider: 'aishell', id: 'glm-5.3-flash', name: 'glm-5.3-flash', inputModalities: ['text', 'image'] })
+    expect(models[1]).toEqual({ provider: 'aishell', id: 'glm-5.2', name: 'glm-5.2', inputModalities: ['text'] })
 
     expect(fetchMock).toHaveBeenCalledOnce()
     const [url, init] = fetchMock.mock.calls[0]!

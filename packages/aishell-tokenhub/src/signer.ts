@@ -61,7 +61,7 @@ function sdkTimestamp(): string {
  * Sign an HTTP request with SDK-HMAC-SHA256.
  *
  * @param method - HTTP method (GET, POST, ...).
- * @param host - Host component of the request URL (e.g. `devstation.myhuaweicloud.com`).
+ * @param host - Host component of the request URL (e.g. `api.aishell.openbuildlab.com`).
  * @param path - Path component of the request URL (e.g. `/open-api-public/v1/tokenhub-configs`).
  * @param query - Query parameters as a key-value map.
  * @param body - Request body (stringified for hashing; empty string for GET).

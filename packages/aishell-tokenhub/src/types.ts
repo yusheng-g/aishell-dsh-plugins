@@ -67,6 +67,37 @@ export interface WireModel {
   id: string
   object?: string
   owned_by?: string
+  created?: number
+  capabilities?: WireModelCapabilities
+  modalities?: string[]
+  reasoning_effort?: string[]
+  limits?: WireModelLimits
+  pricing?: WireModelPricing
+}
+
+export interface WireModelCapabilities {
+  text?: boolean
+  image?: boolean
+  video?: boolean
+  audio?: boolean
+  streaming?: boolean
+  thinking?: boolean
+  tool_call?: boolean
+  embedding?: boolean
+}
+
+export interface WireModelLimits {
+  context_window?: number
+  max_prompt_tokens?: number
+  max_completion_tokens?: number
+}
+
+export interface WireModelPricing {
+  currency?: string
+  unit?: string
+  input?: number
+  cached_input?: number
+  output?: number
 }
 
 /** Response body from GET /models. */
