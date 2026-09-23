@@ -68,7 +68,7 @@ s.set('HW_SECURITY_TOKEN', 'your-token');
 
 ## Credential snapshot & reload
 
-The env passed to the MCP subprocess is a snapshot taken when `apply()` runs. If you later change AK/SK in aishell-credentials, reload this plugin for the new credentials to take effect — edit its `cordis.patch.yml` row to trigger DSH's live HMR, or restart the agent. The MCP server re-spawns with the fresh env.
+The env passed to the MCP subprocess is a snapshot taken when `apply()` runs. AK/SK are read as a pair — if either is missing from the credential store (or the store backend is unreachable), neither is injected and a warning is logged naming the service, so the failure isn't silent. Startup is not blocked (`failOnStartupError` stays off); the MCP server's `auth` tool can still elicit credentials at call time. Store both AK and SK, then reload this plugin for the new credentials to take effect — edit its `cordis.patch.yml` row to trigger DSH's live HMR, or restart the agent. The MCP server re-spawns with the fresh env.
 
 ## First-run npx download
 

@@ -63,18 +63,33 @@ export function apply(ctx: Context, config: Config = {}): void {
     config.keyringService ? { service: config.keyringService } : {},
   )
 
-  // Read credentials as resolved strings now — not as !!js expressions, so
-  // dsh-mcp-client receives fixed values with no activation-time evaluation.
-  const ak = store.get(AK_ACCOUNT) ?? ''
-  const sk = store.get(SK_ACCOUNT) ?? ''
-  const token = store.get(TOKEN_ACCOUNT) ?? ''
+  // AK/SK are read as a pair (matching aishell-tokenhub / aishell-credentials):
+  // missing either means neither is injected, so the MCP server never receives
+  // half a credential. SecurityToken is optional — attached only when present.
+  const ak = store.get(AK_ACCOUNT)
+  const sk = store.get(SK_ACCOUNT)
+  const token = store.get(TOKEN_ACCOUNT)
+  const service = config.keyringService ?? 'aishell-dsh'
 
   const env: Record<string, string> = {
     [REGION_ENV]: config.defaultRegion ?? 'cn-north-4',
   }
-  if (ak) env.HW_ACCESS_KEY = ak
-  if (sk) env.HW_SECRET_KEY = sk
-  if (token) env.HW_SECURITY_TOKEN = token
+  if (ak && sk) {
+    env.HW_ACCESS_KEY = ak
+    env.HW_SECRET_KEY = sk
+    if (token) env.HW_SECURITY_TOKEN = token
+  } else {
+    // Credentials absent or backend unreachable: the store's get() returns
+    // undefined either way. Don't block startup (failOnStartupError stays off
+    // so the auth tool can elicit credentials at call time), but surface a
+    // warning so the failure isn't silent — "tools visible, auth fails on call."
+    const logger = (ctx as { logger?: { warn?: (message: string) => void } }).logger
+    const warn = logger?.warn ?? console.warn
+    warn(
+      `aishell-ops-deploy: HW_ACCESS_KEY/HW_SECRET_KEY not found in credential store `
+      + `(service "${service}"); MCP tools will fail at call time until credentials are stored.`,
+    )
+  }
 
   // Programmatically mount dsh-mcp-client — same activation path as a static
   // cordis.patch.yml row (EntryGroup.create → entry.update → init/start).
