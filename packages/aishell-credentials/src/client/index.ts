@@ -70,19 +70,24 @@ export function apply(ctx: ClientContext): void {
           }
         },
         save: async (ak, sk, token) => {
-          // set() queues field writes; each carries the latest revision fence.
-          await settingsScope.set('accessKeyId', ak)
-          await settingsScope.set('secretAccessKey', sk)
-          if (token) {
-            await settingsScope.set('securityToken', token)
-          } else {
-            await settingsScope.unset('securityToken')
-          }
+          // One atomic mutate so the Host watch fires once with all three
+          // values present — separate set() calls each trigger the watch,
+          // whose trailing replace({}) clears siblings before they land.
+          await settingsScope.mutate([
+            { op: 'set', path: ['accessKeyId'], value: ak },
+            { op: 'set', path: ['secretAccessKey'], value: sk },
+            token
+              ? { op: 'set', path: ['securityToken'], value: token }
+              : { op: 'unset', path: ['securityToken'] },
+          ])
         },
         clear: async () => {
-          await settingsScope.unset('accessKeyId')
-          await settingsScope.unset('secretAccessKey')
-          await settingsScope.unset('securityToken')
+          // Same atomic mutate rationale as save().
+          await settingsScope.mutate([
+            { op: 'unset', path: ['accessKeyId'] },
+            { op: 'unset', path: ['secretAccessKey'] },
+            { op: 'unset', path: ['securityToken'] },
+          ])
         },
       }),
     }, AishellCredentialsSection))
