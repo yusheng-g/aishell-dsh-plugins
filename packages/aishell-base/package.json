@@ -21,6 +21,8 @@
     "@huaweicloud/aishell-dsh-credentials-store": "workspace:*",
     "@huaweicloud/aishell-dsh-tokenhub": "workspace:*",
     "@huaweicloud/aishell-dsh-client-credentials": "workspace:*",
-    "@huaweicloud/aishell-dsh-brand": "workspace:*"
+    "@huaweicloud/aishell-dsh-brand": "workspace:*",
+    "@huaweicloud/aishell-dsh-ops-deploy": "workspace:*",
+    "@deepseek-ai/dsh-mcp-client": ">=0.1.6-alpha.2"
   }
 }

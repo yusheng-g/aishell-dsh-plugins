@@ -5,6 +5,7 @@
     { "path": "./packages/credentials-store" },
     { "path": "./packages/aishell-tokenhub" },
     { "path": "./packages/aishell-credentials" },
-    { "path": "./packages/aishell-brand" }
+    { "path": "./packages/aishell-brand" },
+    { "path": "./packages/aishell-ops-deploy" }
   ]
 }

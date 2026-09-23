@@ -17,3 +17,11 @@
 - insert:
     - id: aishell-brand
       name: '@huaweicloud/aishell-dsh-brand'
+
+# from ../aishell-ops-deploy
+- insert:
+    - id: aishell-ops-deploy
+      name: '@huaweicloud/aishell-dsh-ops-deploy'
+      config:
+        command: npx
+        args: ['-y', '@huaweidevtools/mcp-huaweicloud-ops-deploy']

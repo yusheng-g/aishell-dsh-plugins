@@ -7,8 +7,10 @@ patchFrom:
   - ../aishell-tokenhub
   - ../aishell-credentials
   - ../aishell-brand
+  - ../aishell-ops-deploy
 deps:
   - ../credentials-store
   - ../aishell-tokenhub
   - ../aishell-credentials
   - ../aishell-brand
+  - ../aishell-ops-deploy

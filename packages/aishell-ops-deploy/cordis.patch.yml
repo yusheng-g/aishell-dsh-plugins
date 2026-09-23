@@ -1,0 +1,12 @@
+# aishell-ops-deploy bundle patch: mounts the huaweicloud-ops-deploy MCP server.
+# This plugin's apply() reads AK/SK from the credential store, then programmatically
+# mounts @deepseek-ai/dsh-mcp-client (via ctx.loader.create) with those credentials
+# passed as resolved env strings — no !!js / process.env. dsh-mcp-client connects to
+# the stdio MCP server and registers its tools (terraform_*, openapi_request,
+# list_existing_resources, ...) on ctx.tools, visible to every agent globally.
+- insert:
+    - id: aishell-ops-deploy
+      name: '@huaweicloud/aishell-dsh-ops-deploy'
+      config:
+        command: npx
+        args: ['-y', '@huaweidevtools/mcp-huaweicloud-ops-deploy']
