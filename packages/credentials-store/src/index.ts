@@ -79,6 +79,6 @@ export function createCredentialsStore(config: CredentialsStoreConfig = {}): Cre
   return new MemoryBackend(config)
 }
 
-export { KeyringBackend } from './backends/keyring.ts'
+export { KeyringBackend, __setKeyringModule } from './backends/keyring.ts'
 export { FingerprintBackend } from './backends/fingerprint.ts'
 export { MemoryBackend } from './backends/memory.ts'

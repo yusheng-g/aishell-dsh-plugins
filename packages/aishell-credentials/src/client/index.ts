@@ -33,6 +33,7 @@ interface AishellSettings {
   readonly accessKeyId: string
   readonly secretAccessKey: string
   readonly securityToken: string
+  readonly credentialsStored: boolean
 }
 
 /** Settings namespace owned by the Host half. */
@@ -60,13 +61,15 @@ export function apply(ctx: ClientContext): void {
         settings: settingsScope,
         loadStatus: async () => {
           const snap = settingsScope.getSnapshot()
-          // The `user` layer marks fields the user overrode (presence = stored).
-          // Secret values are redacted; we check key presence, not values.
-          const user = (snap.user ?? {}) as Record<string, unknown>
+          // The host watch writes a non-secret `credentialsStored` flag after
+          // transferring AK/SK to the keyring — checking the secret fields'
+          // presence in `user` does not work (replace/mutate clears them).
+          // The flag is all-or-nothing: AK/SK are stored as a pair.
+          const stored = snap.value?.credentialsStored === true
           return {
-            hasAccessKey: 'accessKeyId' in user,
-            hasSecretKey: 'secretAccessKey' in user,
-            hasSecurityToken: 'securityToken' in user,
+            hasAccessKey: stored,
+            hasSecretKey: stored,
+            hasSecurityToken: stored,
           }
         },
         save: async (ak, sk, token) => {

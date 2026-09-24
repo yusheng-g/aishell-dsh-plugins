@@ -29,6 +29,7 @@ interface AishellSettings {
   readonly accessKeyId: string
   readonly secretAccessKey: string
   readonly securityToken: string
+  readonly credentialsStored: boolean
 }
 
 /** Settings schema for the `aishell` namespace — secret fields redacted on the wire. */
@@ -36,6 +37,7 @@ const AishellSettingsSchema = z.object({
   accessKeyId: z.string().role('secret').default(''),
   secretAccessKey: z.string().role('secret').default(''),
   securityToken: z.string().role('secret').default(''),
+  credentialsStored: z.boolean().default(false),
 })
 
 /** Credential store account names for Huawei Cloud credentials. */
@@ -59,15 +61,30 @@ export function apply(ctx: Context): void {
   const scope = ctx.settings.register<typeof NAMESPACE, AishellSettings>(NAMESPACE, AishellSettingsSchema)
 
   // watch() transfers values into the credential store, then clears the
-  // plaintext from the settings document. The `replace({})` triggers watch
-  // again with empty values; the guard `if (hasValues)` breaks that cycle.
-  // Store writes are synchronous, so the values are durable before the clear.
+  // plaintext from the settings document. After clearing, a non-secret
+  // `credentialsStored` flag is written so the client's loadStatus() can
+  // report presence without reading the keyring (which it cannot reach).
+  // The `replace({})` triggers watch again with empty values; the guard
+  // `if (hasValues)` breaks that cycle. Store writes are synchronous, so
+  // the values are durable before the clear.
   scope.watch((next: AishellSettings) => {
     const { accessKeyId, secretAccessKey, securityToken } = next
     const hasValues = accessKeyId || secretAccessKey || securityToken
     if (accessKeyId) { store.set(AK_ACCOUNT, accessKeyId) }
     if (secretAccessKey) { store.set(SK_ACCOUNT, secretAccessKey) }
     if (securityToken) { store.set(TOKEN_ACCOUNT, securityToken) }
-    if (hasValues) { void scope.replace({}) }
+    if (hasValues) {
+      // Clear plaintext values, then set a non-secret presence flag so the
+      // client's loadStatus() can report "credentials stored" without reading
+      // the keyring (which it cannot reach). Done via ctx.settings.mutate for
+      // a single atomic commit — separate update/replace calls would each
+      // fire this watch independently and re-enter.
+      void ctx.settings.mutate(NAMESPACE, [
+        { op: 'unset', path: ['accessKeyId'] },
+        { op: 'unset', path: ['secretAccessKey'] },
+        { op: 'unset', path: ['securityToken'] },
+        { op: 'set', path: ['credentialsStored'], value: true },
+      ])
+    }
   })
 }

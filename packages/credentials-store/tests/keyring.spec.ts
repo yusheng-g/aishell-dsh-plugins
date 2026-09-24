@@ -1,35 +1,35 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 
-// Mock @napi-rs/keyring before importing the store.
+// Mock @napi-rs/keyring via the test hook — vi.mock cannot intercept
+// createRequire (the lazy-load path), so we inject the mock module directly.
 const store = new Map<string, string>()
 
-vi.mock('@napi-rs/keyring', () => {
-  class MockEntry {
-    constructor(
-      private readonly service: string,
-      private readonly account: string,
-    ) {}
+class MockEntry {
+  constructor(
+    private readonly service: string,
+    private readonly account: string,
+  ) {}
 
-    private key(): string {
-      return `${this.service}:${this.account}`
-    }
-
-    setPassword(value: string): void {
-      store.set(this.key(), value)
-    }
-
-    getPassword(): string | null {
-      return store.get(this.key()) ?? null
-    }
-
-    deletePassword(): void {
-      store.delete(this.key())
-    }
+  private key(): string {
+    return `${this.service}:${this.account}`
   }
-  return { Entry: MockEntry }
-})
 
-const { createCredentialsStore, KeyringBackend, FingerprintBackend, MemoryBackend } = await import('../src/index.ts')
+  setPassword(value: string): void {
+    store.set(this.key(), value)
+  }
+
+  getPassword(): string | null {
+    return store.get(this.key()) ?? null
+  }
+  deletePassword(): void {
+    store.delete(this.key())
+  }
+}
+
+const { createCredentialsStore, KeyringBackend, FingerprintBackend, MemoryBackend, __setKeyringModule } = await import('../src/index.ts')
+
+// Inject the mock before any KeyringBackend is constructed.
+__setKeyringModule({ Entry: MockEntry })
 
 describe('createCredentialsStore — backend selection', () => {
   beforeEach(() => {

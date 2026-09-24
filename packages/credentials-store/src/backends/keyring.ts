@@ -27,6 +27,11 @@ type KeyringEntry = {
 type KeyringModule = { Entry: new (service: string, account: string) => KeyringEntry }
 let keyringModule: KeyringModule | undefined
 
+/** @internal Test hook: inject a mock keyring module (vi.mock cannot intercept createRequire). */
+export function __setKeyringModule(mock: KeyringModule | undefined): void {
+  keyringModule = mock
+}
+
 function loadKeyring(): KeyringModule {
   if (keyringModule === undefined) keyringModule = require('@napi-rs/keyring') as KeyringModule
   return keyringModule

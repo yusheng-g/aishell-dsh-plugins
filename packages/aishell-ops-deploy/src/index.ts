@@ -83,10 +83,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     // undefined either way. Don't block startup (failOnStartupError stays off
     // so the auth tool can elicit credentials at call time), but surface a
     // warning so the failure isn't silent — "tools visible, auth fails on call."
-    const logger = (ctx as { logger?: { warn?: (message: string) => void } }).logger
-    const warn = logger?.warn ?? console.warn
-    warn(
-      `aishell-ops-deploy: HW_ACCESS_KEY/HW_SECRET_KEY not found in credential store `
+    ctx.logger('aishell-ops-deploy').warn(
+      `HW_ACCESS_KEY/HW_SECRET_KEY not found in credential store `
       + `(service "${service}"); MCP tools will fail at call time until credentials are stored.`,
     )
   }
