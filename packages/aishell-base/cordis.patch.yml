@@ -25,3 +25,8 @@
       config:
         command: npx
         args: ['-y', '@huaweidevtools/mcp-huaweicloud-ops-deploy']
+
+# from ../aishell-skill-manager
+- insert:
+    - id: aishell-skill-manager
+      name: '@huaweicloud/aishell-dsh-skill-manager'

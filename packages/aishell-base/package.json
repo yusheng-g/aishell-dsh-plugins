@@ -23,6 +23,7 @@
     "@huaweicloud/aishell-dsh-client-credentials": "workspace:*",
     "@huaweicloud/aishell-dsh-brand": "workspace:*",
     "@huaweicloud/aishell-dsh-ops-deploy": "workspace:*",
+    "@huaweicloud/aishell-dsh-skill-manager": "workspace:*",
     "@deepseek-ai/dsh-mcp-client": "~0.2.0-rc.1"
   }
 }

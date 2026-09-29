@@ -8,9 +8,11 @@ patchFrom:
   - ../aishell-credentials
   - ../aishell-brand
   - ../aishell-ops-deploy
+  - ../aishell-skill-manager
 deps:
   - ../credentials-store
   - ../aishell-tokenhub
   - ../aishell-credentials
   - ../aishell-brand
   - ../aishell-ops-deploy
+  - ../aishell-skill-manager
