@@ -2,38 +2,21 @@
  * AI Shell credentials settings section.
  *
  * Renders three password inputs (Access Key ID, Secret Access Key, optional
- * Security Token) with a save button. On mount it loads the current
- * credential presence (not values — secrets are redacted on the wire) to
- * show which are already stored. Saved values are transferred to the
- * credential store by the Host half's watch() and cleared from the settings
- * document.
+ * Security Token) with a save button. Presence of already-stored credentials
+ * and the Host's verification verdict arrive through the `credentials` hooks
+ * compartment (values never cross the wire — secrets are redacted, and the
+ * Host clears them from the config after transferring to the credential
+ * store). Save commits the plaintext and polls the status snapshot until the
+ * Host's IAM verification writes its verdict: the account-name hint on
+ * success, `lastError` on failure.
  */
 
-import { useState, useEffect, type ReactNode } from 'react'
-import type { SettingsScope } from '@deepseek-ai/dsh-client-ui-settings/client'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-
-/**
- * Poll loadStatus until the Host watch writes a verdict — the hint changes
- * (verify success writes the account name) or `lastError` is set (verify
- * failure). We track the pre-save hint so an update to already-stored
- * credentials is detected by the hint changing, not by `hasAccessKey`
- * (which stays true throughout an update). Times out after 10s.
- */
-async function waitForVerdict(
-  loadStatus: (() => Promise<CredentialStatus>) | undefined,
-  prevHint: string,
-): Promise<CredentialStatus | undefined> {
-  if (!loadStatus) return undefined
-  const deadline = Date.now() + 10_000
-  while (Date.now() < deadline) {
-    const s = await loadStatus().catch(() => undefined)
-    if (s?.lastError) return s
-    if (s && s.accessKeyIdHint !== prevHint) return s
-    await new Promise((r) => setTimeout(r, 300))
-  }
-  return loadStatus().catch(() => undefined)
-}
+import { useState, type ReactNode } from 'react'
+import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
+// Type-only: pulls the settings-surface SlotMap merge (the 'settings.section'
+// entry) this component's props are typed against.
+import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
+import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 
 /** Credential presence descriptor (values never cross the wire). */
 export interface CredentialStatus {
@@ -44,67 +27,75 @@ export interface CredentialStatus {
   readonly lastError: string
 }
 
-/** Settings fields this section edits. */
-interface AishellSettings {
-  readonly accessKeyId: string
-  readonly secretAccessKey: string
-  readonly securityToken: string
-  readonly lastError: string
+/**
+ * Poll loadStatus until the Host verification writes a verdict — the hint
+ * changes (verify success writes the account name) or `lastError` is set
+ * (verify failure). We track the pre-save hint so an update to already-stored
+ * credentials is detected by the hint changing, not by `hasAccessKey`
+ * (which stays true throughout an update). Times out after 10s.
+ */
+async function waitForVerdict(
+  loadStatus: (() => CredentialStatus) | undefined,
+  prevHint: string,
+): Promise<CredentialStatus | undefined> {
+  if (!loadStatus) return undefined
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline) {
+    const s = loadStatus()
+    if (s.lastError) return s
+    if (s.accessKeyIdHint !== prevHint) return s
+    await new Promise((r) => setTimeout(r, 300))
+  }
+  return loadStatus()
 }
 
 /** Injected callbacks bound in apply() and spread as props by the renderer. */
 export interface AishellCredentialsInjected {
-  /** The settings scope over the `aishell` namespace. */
-  settings: SettingsScope<AishellSettings>
-  /** Load which credentials are currently stored (presence only). */
-  loadStatus: () => Promise<CredentialStatus>
-  /** Save AK/SK/SecurityToken to the settings namespace (Host watch transfers to the credential store). */
+  hooks: {
+    /** Credential presence + verification verdict, rebound by the renderer as useCredentials. */
+    credentials: SnapshotStore<CredentialStatus>
+  }
+  /** Current status snapshot; polled after save until the Host verification writes its verdict. */
+  loadStatus: () => CredentialStatus
+  /** Save AK/SK/SecurityToken to the Host entry config (Host verifies, then transfers them to the credential store). */
   save: (accessKeyId: string, secretAccessKey: string, securityToken?: string) => Promise<void>
-  /** Clear all credentials. */
+  /** Clear all credentials from the credential store. */
   clear: () => Promise<void>
 }
 
 /** Full component props: section owner share + inject face. */
 export type AishellCredentialsSectionProps =
   & PropsRuntime<'settings.section'>
-  & Partial<AishellCredentialsInjected>
+  & InjectFace<AishellCredentialsInjected>
 
 /** Render the credentials form. */
 export function AishellCredentialsSection(props: AishellCredentialsSectionProps): ReactNode {
-  const { loadStatus, save, clear } = props
+  const { save, clear, loadStatus } = props
+  const status = props.useCredentials(snapshot => snapshot)
   const [ak, setAk] = useState('')
   const [sk, setSk] = useState('')
   const [token, setToken] = useState('')
-  const [status, setStatus] = useState<CredentialStatus | undefined>(undefined)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
   const [saved, setSaved] = useState(false)
-
-  useEffect(() => {
-    void loadStatus?.().then((s) => {
-      setStatus(s)
-      if (s?.lastError) setError(s.lastError)
-    }).catch(() => undefined)
-  }, [loadStatus])
 
   const onSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
     if (!ak || !sk) { setError('Access Key and Secret Key are required'); return }
     setSaving(true); setError(undefined); setSaved(false)
     try {
-      // save() commits the plaintext to settings and returns immediately —
-      // the Host watch verifies against IAM asynchronously. Poll loadStatus
-      // until the host writes a verdict (credentialsStored=true on success,
+      // save() commits the plaintext to the entry config and returns
+      // immediately — the Host verifies against IAM asynchronously. Poll
+      // loadStatus until the Host writes a verdict (hint change on success,
       // lastError on failure), with a timeout.
-      await save?.(ak, sk, token || undefined)
+      await save(ak, sk, token || undefined)
       setAk(''); setSk(''); setToken('')
-      const verdict = await waitForVerdict(loadStatus, status?.accessKeyIdHint ?? '')
+      const verdict = await waitForVerdict(loadStatus, status.accessKeyIdHint)
       if (verdict?.lastError) {
         setError(verdict.lastError)
       } else {
         setSaved(true)
       }
-      if (verdict) setStatus(verdict)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -115,8 +106,7 @@ export function AishellCredentialsSection(props: AishellCredentialsSectionProps)
   const onClear = async (): Promise<void> => {
     setSaving(true); setError(undefined)
     try {
-      await clear?.()
-      setStatus({ hasAccessKey: false, hasSecretKey: false, hasSecurityToken: false, accessKeyIdHint: '', lastError: '' })
+      await clear()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -187,22 +177,25 @@ export function AishellCredentialsSection(props: AishellCredentialsSectionProps)
             Credentials
           </h3>
           <p style={{ margin: 0, fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' }}>
-            Huawei Cloud Credentials. Stored in the OS keyring.
+            Huawei Cloud Credentials. Verified against IAM, stored in the OS keyring.
           </p>
         </div>
 
-        {status && (
-          <div style={{ display: 'flex', gap: 12, fontSize: 12, lineHeight: '18px' }}>
-            <span style={{ color: status.hasAccessKey ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-label-tertiary)' }}>
-              {status.hasAccessKey ? '●' : '○'} Access Key
-            </span>
-            <span style={{ color: status.hasSecretKey ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-label-tertiary)' }}>
-              {status.hasSecretKey ? '●' : '○'} Secret Key
-            </span>
-            <span style={{ color: status.hasSecurityToken ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-label-tertiary)' }}>
-              {status.hasSecurityToken ? '●' : '○'} Security Token
-            </span>
-          </div>
+        <div style={{ display: 'flex', gap: 12, fontSize: 12, lineHeight: '18px' }}>
+          <span style={{ color: status.hasAccessKey ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-label-tertiary)' }}>
+            {status.hasAccessKey ? '●' : '○'} Access Key
+          </span>
+          <span style={{ color: status.hasSecretKey ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-label-tertiary)' }}>
+            {status.hasSecretKey ? '●' : '○'} Secret Key
+          </span>
+          <span style={{ color: status.hasSecurityToken ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-label-tertiary)' }}>
+            {status.hasSecurityToken ? '●' : '○'} Security Token
+          </span>
+        </div>
+        {status.accessKeyIdHint && (
+          <p style={{ margin: 0, fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-label-secondary)' }}>
+            Signed in as {status.accessKeyIdHint}
+          </p>
         )}
 
         <form onSubmit={onSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -223,14 +216,14 @@ export function AishellCredentialsSection(props: AishellCredentialsSectionProps)
           </div>
 
           {error && <p style={{ margin: 0, fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-state-warn-label)' }}>{error}</p>}
-          {saved && <p style={{ margin: 0, fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-state-success-primary)' }}>Saved to keyring.</p>}
+          {saved && <p style={{ margin: 0, fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-state-success-primary)' }}>Verified and saved to keyring.</p>}
 
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="submit" disabled={saving || !ak || !sk}
               style={{ ...primaryButtonStyle, opacity: (saving || !ak || !sk) ? 0.5 : 1, cursor: (saving || !ak || !sk) ? 'default' : 'pointer' }}>
               {saving ? 'Saving…' : 'Save'}
             </button>
-            {status && (status.hasAccessKey || status.hasSecretKey) && (
+            {(status.hasAccessKey || status.hasSecretKey) && (
               <button type="button" onClick={onClear} disabled={saving}
                 style={{ ...secondaryButtonStyle, opacity: saving ? 0.5 : 1, cursor: saving ? 'default' : 'pointer' }}>
                 Clear

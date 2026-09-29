@@ -1,14 +1,13 @@
 /**
- * Account hint chip rendered under the composer — shows the current Huawei
- * Cloud Access Key ID (redacted) so the user can see at a glance which
- * account their chat is signed as, without opening Settings.
+ * Account hint chip rendered under the composer — shows the account name the
+ * Host's IAM verification wrote, so the user can see at a glance which account
+ * their chat is signed as, without opening Settings.
  *
- * Reads the non-secret `accessKeyIdHint` field from the `aishell` settings
- * namespace via {@link SettingsScope.subscribe} / {@link getSnapshot}. The
- * hint is written by the Host half's watch() (first 6 + last 4 chars of the
- * AK) — the full AK never reaches the browser. When no credentials are
- * stored, a muted "未配置华为云 IAM 凭据" prompt takes the chip's place so
- * the user knows to set up credentials before chatting.
+ * Reads the non-secret `accessKeyIdHint` through the shared `credentials`
+ * hooks compartment (a snapshot store the browser half derives from the Host
+ * entry's config snapshot) — the full AK never reaches the browser. When no
+ * credentials are stored, a muted "未配置华为云 IAM 凭据" prompt takes the
+ * chip's place so the user knows to set up credentials before chatting.
  *
  * Layout note: the host renders this entry and ContextMeter (the "N turns /
  * N steps" readout) as siblings inside one block-flow dock container. We
@@ -17,28 +16,26 @@
  * row — without relying on float (which collapses the container height).
  */
 
-import { useEffect, useSyncExternalStore, useRef, type ReactNode } from 'react'
-import type { SettingsScope } from '@deepseek-ai/dsh-client-ui-settings/client'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-
-/** Settings fields read here (non-secret hint + presence flag only). */
-interface AishellSettings {
-  readonly accessKeyId: string
-  readonly secretAccessKey: string
-  readonly securityToken: string
-  readonly credentialsStored: boolean
-  readonly accessKeyIdHint: string
-}
+import { useEffect, useRef, type ReactNode } from 'react'
+// Type-only: pulls the Conversation slot contracts this component's props are
+// typed against.
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { CredentialStatus } from './AishellCredentialsSection.tsx'
+import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 
 /** Injected handle bound in apply(). */
 export interface AishellAccountHintInjected {
-  settings: SettingsScope<AishellSettings>
+  hooks: {
+    /** Credential presence + account hint, rebound by the renderer as useCredentials. */
+    credentials: SnapshotStore<CredentialStatus>
+  }
 }
 
 /** Full component props: dock owner share + inject face. */
 export type AishellAccountHintProps =
   & PropsRuntime<'conversation.composer.dock'>
-  & Partial<AishellAccountHintInjected>
+  & InjectFace<AishellAccountHintInjected>
 
 /** The prompt shown when no credentials are configured. */
 const UNCONFIGURED_TEXT = '未配置华为云 IAM 凭据'
@@ -72,23 +69,19 @@ function openSettings(): void {
 
 /**
  * Render the current account hint, or a setup prompt when credentials are
- * absent.
- *
- * `useSyncExternalStore` keeps the chip live: saving credentials in Settings
- * publishes a new snapshot through the bound scope, and the chip updates in
- * place without a remount — the prompt disappears the moment a hint lands.
+ * absent. The hooks-compartment subscription keeps the chip live: saving
+ * credentials in Settings publishes a new snapshot through the shared store,
+ * and the chip updates in place without a remount — the prompt disappears
+ * the moment a hint lands.
  *
  * A layout effect promotes the host dock container (the parent element) to
  * `display:flex; justify-content:space-between` so this chip shares a row
  * with ContextMeter instead of stacking above it. The effect restores the
  * original display on cleanup so it never leaks into other dock entries.
  */
-export function AishellAccountHint({ settings }: AishellAccountHintProps): ReactNode {
-  const hint = useSyncExternalStore(
-    (listener) => settings?.subscribe(listener) ?? (() => {}),
-    () => settings?.getSnapshot().value?.accessKeyIdHint ?? '',
-    () => '',
-  )
+export function AishellAccountHint(props: AishellAccountHintProps): ReactNode {
+  const status = props.useCredentials(snapshot => snapshot)
+  const hint = status.accessKeyIdHint
   const configured = Boolean(hint)
 
   // Promote the host dock container to a flex row: chip right, ContextMeter
