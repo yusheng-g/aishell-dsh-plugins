@@ -22,3 +22,8 @@
 - insert:
     - id: aishell-ops-deploy
       name: '@huaweicloud/aishell-dsh-ops-deploy'
+
+# from ../aishell-skill-manager
+- insert:
+    - id: aishell-skill-manager
+      name: '@huaweicloud/aishell-dsh-skill-manager'

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 const resolve = (p: string): string => fileURLToPath(new URL(p, import.meta.url))
 
 export default defineConfig({
+  esbuild: { jsx: 'automatic' },
   resolve: {
     alias: {
       '@huaweicloud/aishell-dsh-credential-keyring': resolve('./packages/credentials/credential-keyring/src/index.ts'),
