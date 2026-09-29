@@ -13,11 +13,35 @@ import { useState, useEffect, type ReactNode } from 'react'
 import type { SettingsScope } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 
+/**
+ * Poll loadStatus until the Host watch writes a verdict — the hint changes
+ * (verify success writes the account name) or `lastError` is set (verify
+ * failure). We track the pre-save hint so an update to already-stored
+ * credentials is detected by the hint changing, not by `hasAccessKey`
+ * (which stays true throughout an update). Times out after 10s.
+ */
+async function waitForVerdict(
+  loadStatus: (() => Promise<CredentialStatus>) | undefined,
+  prevHint: string,
+): Promise<CredentialStatus | undefined> {
+  if (!loadStatus) return undefined
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline) {
+    const s = await loadStatus().catch(() => undefined)
+    if (s?.lastError) return s
+    if (s && s.accessKeyIdHint !== prevHint) return s
+    await new Promise((r) => setTimeout(r, 300))
+  }
+  return loadStatus().catch(() => undefined)
+}
+
 /** Credential presence descriptor (values never cross the wire). */
 export interface CredentialStatus {
   readonly hasAccessKey: boolean
   readonly hasSecretKey: boolean
   readonly hasSecurityToken: boolean
+  readonly accessKeyIdHint: string
+  readonly lastError: string
 }
 
 /** Settings fields this section edits. */
@@ -25,6 +49,7 @@ interface AishellSettings {
   readonly accessKeyId: string
   readonly secretAccessKey: string
   readonly securityToken: string
+  readonly lastError: string
 }
 
 /** Injected callbacks bound in apply() and spread as props by the renderer. */
@@ -56,7 +81,10 @@ export function AishellCredentialsSection(props: AishellCredentialsSectionProps)
   const [saved, setSaved] = useState(false)
 
   useEffect(() => {
-    void loadStatus?.().then(setStatus).catch(() => undefined)
+    void loadStatus?.().then((s) => {
+      setStatus(s)
+      if (s?.lastError) setError(s.lastError)
+    }).catch(() => undefined)
   }, [loadStatus])
 
   const onSubmit = async (e: React.FormEvent): Promise<void> => {
@@ -64,11 +92,19 @@ export function AishellCredentialsSection(props: AishellCredentialsSectionProps)
     if (!ak || !sk) { setError('Access Key and Secret Key are required'); return }
     setSaving(true); setError(undefined); setSaved(false)
     try {
+      // save() commits the plaintext to settings and returns immediately —
+      // the Host watch verifies against IAM asynchronously. Poll loadStatus
+      // until the host writes a verdict (credentialsStored=true on success,
+      // lastError on failure), with a timeout.
       await save?.(ak, sk, token || undefined)
-      setSaved(true)
       setAk(''); setSk(''); setToken('')
-      const next = await loadStatus?.()
-      if (next) setStatus(next)
+      const verdict = await waitForVerdict(loadStatus, status?.accessKeyIdHint ?? '')
+      if (verdict?.lastError) {
+        setError(verdict.lastError)
+      } else {
+        setSaved(true)
+      }
+      if (verdict) setStatus(verdict)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -80,7 +116,7 @@ export function AishellCredentialsSection(props: AishellCredentialsSectionProps)
     setSaving(true); setError(undefined)
     try {
       await clear?.()
-      setStatus({ hasAccessKey: false, hasSecretKey: false, hasSecurityToken: false })
+      setStatus({ hasAccessKey: false, hasSecretKey: false, hasSecurityToken: false, accessKeyIdHint: '', lastError: '' })
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {

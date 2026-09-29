@@ -194,7 +194,7 @@ describe('GatewayAdapter — STS token', () => {
     fetchMock.mockReset()
   })
 
-  it('includes x-sdk-security-token header when STS token is stored', async () => {
+  it('includes x-security-token header when STS token is stored', async () => {
     const keyring = createCredentialsStore({ service: 'aishell-dsh' })
     keyring.set('HW_ACCESS_KEY', 'test-ak')
     keyring.set('HW_SECRET_KEY', 'test-sk')
@@ -209,6 +209,6 @@ describe('GatewayAdapter — STS token', () => {
     for await (const _ of adapter.stream(baseOptions)) { void _ }
 
     const init = fetchMock.mock.calls[0]![1]
-    expect(init.headers['x-sdk-security-token']).toBe('test-sts-token')
+    expect(init.headers['x-security-token']).toBe('test-sts-token')
   })
 })

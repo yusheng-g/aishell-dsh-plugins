@@ -3,10 +3,10 @@
  *
  * Signs an HTTP request with AK/SK (and an optional temporary SecurityToken)
  * using the same algorithm as the official Huawei Cloud SDK. Produces the
- * `Authorization`, `x-sdk-date`, and `x-sdk-security-token` headers to attach
+ * `Authorization`, `x-sdk-date`, and `x-security-token` headers to attach
  * to a `fetch` call.
  *
- * @module @huaweicloud/aishell-dsh-tokenhub/signer
+ * @module @huaweicloud/aishell-dsh-credentials-store/signer
  */
 
 import crypto from 'node:crypto'
@@ -23,7 +23,7 @@ export interface SignedHeaders {
   readonly host: string
   readonly 'x-sdk-date': string
   readonly Authorization: string
-  readonly 'x-sdk-security-token'?: string
+  readonly 'x-security-token'?: string
 }
 
 function sha256Hex(data: string): string {
@@ -91,7 +91,7 @@ export function sign(
   const hasToken = credentials.securityToken !== undefined
   const signedHeaders = hasToken ? 'host;x-sdk-date;x-security-token' : 'host;x-sdk-date'
   const canonicalHeaders = hasToken
-    ? `host:${host}\nx-sdk-date:${ts}\nx-sdk-security-token:${credentials.securityToken}\n`
+    ? `host:${host}\nx-sdk-date:${ts}\nx-security-token:${credentials.securityToken}\n`
     : `host:${host}\nx-sdk-date:${ts}\n`
 
   // Payload hash
@@ -108,7 +108,7 @@ export function sign(
     host,
     'x-sdk-date': ts,
     Authorization: `SDK-HMAC-SHA256 Access=${credentials.ak}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
-    ...(hasToken ? { 'x-sdk-security-token': credentials.securityToken } : {}),
+    ...(hasToken ? { 'x-security-token': credentials.securityToken } : {}),
   }
   return headers
 }

@@ -26,7 +26,7 @@ import type { CredentialsStore } from '@huaweicloud/aishell-dsh-credentials-stor
 import { serializeRequest } from './serialize.ts'
 import { translate } from './translate.ts'
 import { parseSse } from './sse.ts'
-import { type SignCredentials, sign } from './signer.ts'
+import { type SignCredentials, sign } from '@huaweicloud/aishell-dsh-credentials-store/signer'
 import type { WireModel, WireModelList } from './types.ts'
 
 /** Adapter construction options. */
@@ -78,6 +78,11 @@ export class GatewayAdapter extends LlmAdapter {
     if (this.modelsCache !== undefined && this.modelsCache.expires > now) {
       return this.modelsCache.promise
     }
+    // No credentials yet — return empty WITHOUT caching, so the next call
+    // (after the user saves credentials) re-fetches instead of reading a
+    // cached empty list for the full TTL.
+    const creds = this.readCredentials()
+    if (!creds?.ak) return []
     const promise = (async () => {
       const response = await this.signedFetch('/models', 'GET', undefined, undefined)
       if (!response.ok) return []
@@ -171,8 +176,8 @@ export class GatewayAdapter extends LlmAdapter {
         host: headers.host,
         'x-sdk-date': headers['x-sdk-date'],
         Authorization: headers.Authorization,
-        ...(headers['x-sdk-security-token'] !== undefined
-          ? { 'x-sdk-security-token': headers['x-sdk-security-token'] }
+        ...(headers['x-security-token'] !== undefined
+          ? { 'x-security-token': headers['x-security-token'] }
           : {}),
         ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
       },

@@ -18,14 +18,19 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 // Type-only: pulls the ctx.remote merge.
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
+// Type-only: pulls the Conversation slot contracts ('conversation.composer.dock').
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { AishellCredentialsSection } from './AishellCredentialsSection.tsx'
 import type { AishellCredentialsInjected } from './AishellCredentialsSection.tsx'
+import { AishellAccountHint, type AishellAccountHintInjected } from './AishellAccountHint.tsx'
 
 /** Credential presence descriptor (values never cross the wire). */
 export interface CredentialStatus {
   readonly hasAccessKey: boolean
   readonly hasSecretKey: boolean
   readonly hasSecurityToken: boolean
+  readonly accessKeyIdHint: string
+  readonly lastError: string
 }
 
 /** Settings fields this section edits (secret fields, redacted on the wire). */
@@ -34,6 +39,8 @@ interface AishellSettings {
   readonly secretAccessKey: string
   readonly securityToken: string
   readonly credentialsStored: boolean
+  readonly accessKeyIdHint: string
+  readonly lastError: string
 }
 
 /** Settings namespace owned by the Host half. */
@@ -70,6 +77,8 @@ export function apply(ctx: ClientContext): void {
             hasAccessKey: stored,
             hasSecretKey: stored,
             hasSecurityToken: stored,
+            accessKeyIdHint: snap.value?.accessKeyIdHint ?? '',
+            lastError: snap.value?.lastError ?? '',
           }
         },
         save: async (ak, sk, token) => {
@@ -85,13 +94,31 @@ export function apply(ctx: ClientContext): void {
           ])
         },
         clear: async () => {
-          // Same atomic mutate rationale as save().
+          // Unset the secrets AND the presence flag together. The Host watch
+          // distinguishes a real clear from its own save-echo by the flag:
+          // after a save, the echo fires with secrets empty but
+          // `credentialsStored` true (we just set it) — so the Host keeps the
+          // keyring. After a clear, `credentialsStored` is unset here, so the
+          // Host sees secrets empty + flag gone and wipes the keyring.
           await settingsScope.mutate([
             { op: 'unset', path: ['accessKeyId'] },
             { op: 'unset', path: ['secretAccessKey'] },
             { op: 'unset', path: ['securityToken'] },
+            { op: 'unset', path: ['credentialsStored'] },
           ])
         },
       }),
     }, AishellCredentialsSection))
+
+  // Account hint chip under the composer — shows the redacted current Access
+  // Key ID so the user sees which account their chat is signed as without
+  // opening Settings. Reads the non-secret `accessKeyIdHint` field written by
+  // the Host watch; renders nothing when no credentials are stored.
+  ctx.slots.inject('conversation.composer.dock', () =>
+    ctx.slots.register({
+      name: 'conversation.composer.dock',
+      id: 'aishell-account',
+      order: 30,
+      inject: (): AishellAccountHintInjected => ({ settings: settingsScope }),
+    }, AishellAccountHint))
 }

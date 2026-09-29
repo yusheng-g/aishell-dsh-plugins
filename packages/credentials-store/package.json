@@ -1,6 +1,6 @@
 {
   "name": "@huaweicloud/aishell-dsh-credentials-store",
-  "description": "Credential storage abstraction for aishell DSH plugins (OS keyring with memory fallback)",
+  "description": "Credential storage + SDK-HMAC-SHA256 signing for aishell DSH plugins",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -13,11 +13,17 @@
     ".": {
       "types": "./lib/index.d.ts",
       "default": "./lib/index.js"
+    },
+    "./signer": {
+      "types": "./lib/signer.d.ts",
+      "default": "./lib/signer.js"
     }
   },
   "files": [
     "lib/index.js",
+    "lib/signer.js",
     "lib/index.d.ts",
+    "lib/signer.d.ts",
     "lib/index.js.map",
     "lib/index.d.ts.map"
   ],
