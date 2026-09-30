@@ -2,9 +2,8 @@
  * Build config for the aishell credentials plugin (host + client halves).
  *
  * Produces two artifacts:
- * 1. lib/index.js + lib/types/ — Node half (host plugin: registers the
- *    `aishell` settings namespace, watches and transfers values to the
- *    credential store).
+ * 1. lib/index.js + lib/types/ — Node half (host plugin: volatile Config
+ *    secret fields, transferred to the credential store on live updates).
  * 2. lib/client.js — Browser half: CJS closure-factory wrapped in
  *    `window.__ModuleLoader__.load({ id, factory: (require) => {...} })`,
  *    with platform modules as externals resolved by the shell's module table.

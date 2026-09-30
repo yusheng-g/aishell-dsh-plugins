@@ -1,13 +1,18 @@
 /**
  * aishell credentials host plugin.
  *
- * Registers the `aishell` settings namespace so the web Settings page can
- * render an AK/SK form (the browser half in `src/client/`). Values written
- * through that form are watched: the host verifies them against the Huawei
- * Cloud IAM API, and only on success transfers them into the credential
- * store (OS keyring with memory fallback), then clears the plaintext from
- * the settings document — the credential store is the sole durable store,
- * the settings file carries no plaintext after the watch settles.
+ * Declares the Huawei Cloud AK/SK form as this plugin's Cordis Config — the
+ * profile-owned settings model: volatile `role('secret')` fields the Settings
+ * surfaces edit through the active profile, with no separately registered
+ * settings namespace. The browser half in `src/client/` renders the section.
+ *
+ * The credential store (OS keyring with memory fallback) stays the sole
+ * durable secret store: incoming values are verified against the Huawei
+ * Cloud IAM API and only on success transferred into the store, then cleared
+ * from the config, so the profile document carries no plaintext once the
+ * transfer settles. Non-secret `credentialsStored`, the verified account
+ * name `accessKeyIdHint`, and a `lastError` verdict stay behind for the
+ * browser half, which cannot reach the keyring.
  *
  * This plugin owns credential management; `aishell-tokenhub` only consumes the
  * stored credentials.
@@ -15,44 +20,45 @@
  * @module @huaweicloud/aishell-dsh-client-credentials
  */
 
-import type { Context } from '@deepseek-ai/cordis'
+import type { Context, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import type { SettingsNamespace } from '@deepseek-ai/dsh-settings'
+// Type-only: pulls the ctx.settings merge (SettingsForms).
+import type {} from '@deepseek-ai/dsh-settings'
+// Type-only: pulls the loader Events merge (the 'loader/volatile-update' key).
+import type {} from '@deepseek-ai/cordis-plugin-loader'
 import { createCredentialsStore } from '@huaweicloud/aishell-dsh-credentials-store'
 import { sign } from '@huaweicloud/aishell-dsh-credentials-store/signer'
 
-/**
- * Resolved settings shape for the `aishell` namespace. Declared separately
- * from the schema because schemastery's `z<T>` type parameter does not infer
- * `T` from the schema definition under `skipLibCheck`; the `register` call
- * uses this as the explicit type argument.
- */
-interface AishellSettings {
-  readonly accessKeyId: string
-  readonly secretAccessKey: string
-  readonly securityToken: string
-  readonly credentialsStored: boolean
-  readonly accessKeyIdHint: string
-  readonly lastError: string
+/** Plugin config — every field volatile, so settings edits apply without remounting the plugin. */
+export interface Config {
+  /** Huawei Cloud Access Key Id; verified, transferred to the credential store, then cleared. */
+  accessKeyId: Volatile<string>
+  /** Huawei Cloud Secret Access Key; verified, transferred to the credential store, then cleared. */
+  secretAccessKey: Volatile<string>
+  /** Optional temporary Security Token; verified, transferred to the credential store, then cleared. */
+  securityToken: Volatile<string>
+  /** Presence flag the browser half reads; true once credentials reached the store. */
+  credentialsStored: Volatile<boolean>
+  /** Account name the Host's IAM verification wrote; the composer hint chip reads it. */
+  accessKeyIdHint: Volatile<string>
+  /** Readable verification failure the client form displays; set when the IAM check rejects. */
+  lastError: Volatile<string>
 }
 
-/** Settings schema for the `aishell` namespace — secret fields redacted on the wire. */
-const AishellSettingsSchema = z.object({
-  accessKeyId: z.string().role('secret').default(''),
-  secretAccessKey: z.string().role('secret').default(''),
-  securityToken: z.string().role('secret').default(''),
-  credentialsStored: z.boolean().default(false),
-  accessKeyIdHint: z.string().default(''),
-  lastError: z.string().default(''),
+/** Settings schema for this entry — secret fields redacted on the wire. */
+export const Config = z.object({
+  accessKeyId: z.string().role('secret').default('').volatile(),
+  secretAccessKey: z.string().role('secret').default('').volatile(),
+  securityToken: z.string().role('secret').default('').volatile(),
+  credentialsStored: z.boolean().default(false).volatile(),
+  accessKeyIdHint: z.string().default('').volatile(),
+  lastError: z.string().default('').volatile(),
 })
 
 /** Credential store account names for Huawei Cloud credentials. */
 const AK_ACCOUNT = 'HW_ACCESS_KEY'
 const SK_ACCOUNT = 'HW_SECRET_KEY'
 const TOKEN_ACCOUNT = 'HW_SECURITY_TOKEN'
-
-/** Settings namespace owned by this plugin. */
-const NAMESPACE = 'aishell' as SettingsNamespace
 
 /** IAM endpoint host. */
 const IAM_HOST = 'iam.myhuaweicloud.com'
@@ -93,71 +99,35 @@ async function verifyCredentials(ak: string, sk: string, securityToken?: string)
 export const name = 'aishell-client-credentials'
 export const inject = ['settings']
 
-export function apply(ctx: Context): void {
+export function apply(ctx: Context, config: Config): void {
   const store = createCredentialsStore()
+  // Settings namespace of this entry is the Loader row id; absent when mounted
+  // without the Loader, where there is no profile document to clear.
+  const ns = ctx.fiber.entry?.options.id
+  let stored = config.credentialsStored.get()
 
-  // Register the settings namespace. The web Settings page reads the schema
-  // and renders a form (the client half in src/client/). watch() verifies
-  // values against IAM, then transfers them into the credential store and
-  // clears the plaintext from the settings document.
-  const scope = ctx.settings.register<typeof NAMESPACE, AishellSettings>(NAMESPACE, AishellSettingsSchema)
-
-  // The keyring is the sole source of truth for credential presence. The
-  // non-secret `credentialsStored` flag + `accessKeyIdHint` in settings are
-  // only a cache the browser half can read (it cannot reach the keyring). On
-  // boot we reconcile that cache against the keyring so a prior run's
-  // half-written state is repaired before any UI reads it.
-  const ak = store.get(AK_ACCOUNT)
-  const sk = store.get(SK_ACCOUNT)
-  const token = store.get(TOKEN_ACCOUNT)
-  const complete = Boolean(ak) && Boolean(sk)
-  const current = scope.get()
-  if (complete) {
-    // Re-verify on boot to refresh the account-name hint. IAM is fast
-    // (~200ms); if unreachable we keep the keyring and fall back to a
-    // masked AK so the UI is not stuck. This also repairs stale hints
-    // left by older code (masked AK, "***", etc.).
-    void verifyCredentials(ak!, sk!, token)
-      .then((name) => ctx.settings.mutate(NAMESPACE, [
-        { op: 'set', path: ['credentialsStored'], value: true },
-        { op: 'set', path: ['accessKeyIdHint'], value: name },
-        { op: 'unset', path: ['lastError'] },
-      ]))
-      .catch(() => {
-        void ctx.settings.mutate(NAMESPACE, [
-          { op: 'set', path: ['credentialsStored'], value: true },
-          { op: 'set', path: ['accessKeyIdHint'], value: ak!.length > 10 ? ak!.slice(0, 6) + '...' + ak!.slice(-4) : 'AK' },
-        ])
-      })
-  } else if (current.credentialsStored === true) {
-    // Settings says stored but keyring is empty/partial — clear the stale flag.
-    store.delete(AK_ACCOUNT)
-    store.delete(SK_ACCOUNT)
-    store.delete(TOKEN_ACCOUNT)
-    void ctx.settings.mutate(NAMESPACE, [
-      { op: 'unset', path: ['credentialsStored'] },
-      { op: 'unset', path: ['accessKeyIdHint'] },
-    ])
+  /** Write one mutate batch to the profile document; a refused write only logs. */
+  const write = (ops: Parameters<typeof ctx.settings.mutate>[1]): void => {
+    if (ns === undefined) return
+    void ctx.settings.mutate(ns, ops).catch((error: unknown) => {
+      // A refused write leaves the fields in the profile document; the next
+      // activation retries the transfer, so this is logged, not fatal.
+      ctx.logger.warn(error)
+    })
   }
 
-  // watch() verifies incoming credentials against IAM, and only on success
-  // transfers them into the credential store. On failure it writes a
-  // `lastError` message so the client form can display it, and does NOT
-  // store the credentials.
-  //
-  // Two empty-secrets cases reach the else branch:
-  //  • save echo — our own save mutate unsets the secrets but sets
-  //    `credentialsStored` true in the same commit, so the re-fired watch
-  //    sees secrets empty + flag true. We must NOT wipe the keyring here.
-  //  • user clear — the client's clear() unsets the secrets AND the flag,
-  //    so the watch sees secrets empty + flag false. Wipe the keyring + hint.
-  scope.watch((next: AishellSettings) => {
-    const { accessKeyId, secretAccessKey, securityToken } = next
-    const hasValues = accessKeyId || secretAccessKey || securityToken
-    if (hasValues) {
-      // Verify before storing. The incoming plaintext is available right here
-      // — no need to read back from the keyring. On failure, clear the
-      // plaintext and write lastError; do NOT touch the keyring.
+  /**
+   * Transfer config-held secrets into the store, then clear them from the
+   * profile document. Incoming values are verified against IAM first: on
+   * success the keyring is written and the account-name hint replaces the
+   * plaintext; on failure the plaintext is cleared and `lastError` carries
+   * the verdict, with the keyring untouched.
+   */
+  const settle = (): void => {
+    const accessKeyId = config.accessKeyId.get()
+    const secretAccessKey = config.secretAccessKey.get()
+    const securityToken = config.securityToken.get()
+    if (accessKeyId || secretAccessKey || securityToken) {
       void verifyCredentials(accessKeyId, secretAccessKey, securityToken || undefined)
         .then((accountName) => {
           // Verified — write the complete set to the keyring.
@@ -166,10 +136,10 @@ export function apply(ctx: Context): void {
           store.delete(TOKEN_ACCOUNT)
           store.set(AK_ACCOUNT, accessKeyId)
           store.set(SK_ACCOUNT, secretAccessKey)
-          if (securityToken) { store.set(TOKEN_ACCOUNT, securityToken) }
-
-          // Clear plaintext, set the presence flag + account-name hint.
-          void ctx.settings.mutate(NAMESPACE, [
+          // A save without a token removes a previously stored one, so rotation cannot leave a stale token behind.
+          if (securityToken) { store.set(TOKEN_ACCOUNT, securityToken) } else { store.delete(TOKEN_ACCOUNT) }
+          stored = true
+          write([
             { op: 'unset', path: ['accessKeyId'] },
             { op: 'unset', path: ['secretAccessKey'] },
             { op: 'unset', path: ['securityToken'] },
@@ -178,27 +148,71 @@ export function apply(ctx: Context): void {
             { op: 'unset', path: ['lastError'] },
           ])
         })
-        .catch((err: unknown) => {
+        .catch((error: unknown) => {
           // Verification failed — do NOT store. Clear the plaintext and
           // surface the error so the form can show it.
-          void ctx.settings.mutate(NAMESPACE, [
+          write([
             { op: 'unset', path: ['accessKeyId'] },
             { op: 'unset', path: ['secretAccessKey'] },
             { op: 'unset', path: ['securityToken'] },
-            { op: 'set', path: ['lastError'], value: err instanceof Error ? err.message : String(err) },
+            { op: 'set', path: ['lastError'], value: error instanceof Error ? error.message : String(error) },
           ])
         })
-    } else if (next.credentialsStored !== true && (store.has(AK_ACCOUNT) || next.accessKeyIdHint)) {
-      // Secrets empty AND the flag is not set — a genuine user clear (the
-      // save echo leaves the flag true, so it skips this). Wipe all three
-      // keyring entries and the hint. Guarded by "something remains to clean"
-      // so the hint-unset's own watch echo does not re-enter indefinitely.
+      return
+    }
+    // All three empty with the flag lowered: the user cleared the credentials.
+    if (stored && !config.credentialsStored.get()) {
       store.delete(AK_ACCOUNT)
       store.delete(SK_ACCOUNT)
       store.delete(TOKEN_ACCOUNT)
-      void ctx.settings.mutate(NAMESPACE, [
+      stored = false
+      write([
         { op: 'unset', path: ['accessKeyIdHint'] },
+        { op: 'unset', path: ['lastError'] },
       ])
     }
-  })
+  }
+
+  // The keyring is the sole source of truth for credential presence. On boot
+  // we reconcile the config-held cache against it: a complete keyring gets its
+  // account-name hint re-verified (IAM is fast; if unreachable the hint falls
+  // back to a masked AK so the UI is not stuck), and a stale stored flag over
+  // an empty keyring is cleared before any UI reads it.
+  const ak = store.get(AK_ACCOUNT)
+  const sk = store.get(SK_ACCOUNT)
+  const token = store.get(TOKEN_ACCOUNT)
+  if (ak && sk) {
+    void verifyCredentials(ak, sk, token)
+      .then((accountName) => {
+        write([
+          { op: 'set', path: ['credentialsStored'], value: true },
+          { op: 'set', path: ['accessKeyIdHint'], value: accountName },
+          { op: 'unset', path: ['lastError'] },
+        ])
+      })
+      .catch(() => {
+        write([
+          { op: 'set', path: ['credentialsStored'], value: true },
+          { op: 'set', path: ['accessKeyIdHint'], value: ak.length > 10 ? `${ak.slice(0, 6)}...${ak.slice(-4)}` : 'AK' },
+        ])
+      })
+  } else if (stored) {
+    // Config says stored but the keyring is empty/partial — clear the stale flag.
+    store.delete(AK_ACCOUNT)
+    store.delete(SK_ACCOUNT)
+    store.delete(TOKEN_ACCOUNT)
+    stored = false
+    write([
+      { op: 'unset', path: ['credentialsStored'] },
+      { op: 'unset', path: ['accessKeyIdHint'] },
+      { op: 'unset', path: ['lastError'] },
+    ])
+  }
+
+  // Values can sit in the profile document after a crashed clear or a manual
+  // patch edit; a keyring backend failing here must not fail activation.
+  try { settle() } catch (error) { ctx.logger.warn(error) }
+  ctx.on('loader/volatile-update', () => { settle() })
+  // The browser half renders its own settings section; suppress the auto-generated page.
+  ctx.effect(() => ctx.settings.configure({ auto: false }, ctx.fiber))
 }

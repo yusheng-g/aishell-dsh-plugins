@@ -6,15 +6,22 @@ import { serializeRequest } from '../src/serialize.ts'
 
 const text = (t: string): ContentBlock => ({ type: 'text', text: t })
 
-const toolResult = (callId: string, content: string): ContentBlock =>
-  ({ type: 'tool-result', toolCallId: callId as ToolCallId, content: [text(content)] }) as ContentBlock
+const image = (): ContentBlock => ({ type: 'image', attachment: {} }) as ContentBlock
+
+/** One tool-role message answering a tool call; the 0.1.7 message model. */
+const toolResult = (callId: string, content: string) => ({
+  role: 'tool',
+  toolCallId: callId as ToolCallId,
+  content: [text(content)],
+})
 
 const toolCall = (id: string, name: string, args: string): ContentBlock =>
   ({ type: 'tool-call', id: id as ToolCallId, name, arguments: args }) as ContentBlock
 
 /** Build GenerateOptions from role/content pairs. serialize only reads role + content at runtime. */
 function opts(
-  messages: Array<{ role: 'user' | 'system' | 'assistant'; content: ContentBlock[] }>,
+  messages: Array<{ role: 'user' | 'system' | 'assistant' | 'developer'; content: ContentBlock[] }
+    | ReturnType<typeof toolResult>>,
   extra?: Record<string, unknown>,
 ): GenerateOptions {
   return { provider: 'aishell', model: 'glm-5.2', messages, ...extra } as unknown as GenerateOptions
@@ -38,19 +45,45 @@ describe('serializeRequest — user messages', () => {
     expect(req.messages).toEqual([{ role: 'user', content: '' }])
   })
 
-  it('converts tool-result blocks into tool-role messages', () => {
-    const req = serializeRequest(opts([{ role: 'user', content: [toolResult('call-1', 'sunny')] }]))
+  it('emits empty content when user message carries only unmapped blocks', () => {
+    const req = serializeRequest(opts([{ role: 'user', content: [image()] }]))
+    expect(req.messages).toEqual([{ role: 'user', content: '' }])
+  })
+})
+
+// ── tool-result messages ──
+
+describe('serializeRequest — tool-result messages', () => {
+  it('converts a tool-role message into a wire tool message', () => {
+    const req = serializeRequest(opts([toolResult('call-1', 'sunny')]))
     expect(req.messages).toEqual([{ role: 'tool', tool_call_id: 'call-1', content: 'sunny' }])
   })
 
-  it('splits mixed text + tool-results into user + tool messages', () => {
+  it('keeps user text and the following tool result as separate wire messages', () => {
     const req = serializeRequest(opts([
-      { role: 'user', content: [text('here: '), toolResult('call-1', 'sunny')] },
+      { role: 'user', content: [text('here: ')] },
+      toolResult('call-1', 'sunny'),
     ]))
     expect(req.messages).toEqual([
       { role: 'user', content: 'here: ' },
       { role: 'tool', tool_call_id: 'call-1', content: 'sunny' },
     ])
+  })
+})
+
+// ── developer messages ──
+
+describe('serializeRequest — developer messages', () => {
+  it('maps developer text onto a system-role message', () => {
+    const req = serializeRequest(opts([{ role: 'developer', content: [text('use metric units')] }]))
+    expect(req.messages).toEqual([{ role: 'system', content: 'use metric units' }])
+  })
+
+  it('emits no wire message for tool-change blocks without text', () => {
+    const req = serializeRequest(opts([
+      { role: 'developer', content: [{ type: 'tool-addition', toolName: 'search' }] as ContentBlock[] },
+    ]))
+    expect(req.messages).toEqual([])
   })
 })
 
