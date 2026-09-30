@@ -22,7 +22,9 @@
   ],
   "license": "Apache-2.0",
   "dependencies": {
-    "@huaweicloud/aishell-dsh-credentials-store": "workspace:*"
+    "@deepseek-ai/dsh-mcp-client": "0.2.0-rc.1",
+    "@huaweicloud/aishell-dsh-credentials-store": "workspace:*",
+    "@modelcontextprotocol/client": "2.0.0"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.4"
@@ -30,6 +32,7 @@
   "devDependencies": {
     "@deepseek-ai/cordis": "^4.0.4",
     "@deepseek-ai/cordis-plugin-loader": "^1.0.5",
+    "@deepseek-ai/dsh-tools": "0.2.0-rc.1",
     "tsdown": "^0.10.0",
     "typescript": "^5.7.0"
   }

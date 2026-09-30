@@ -147,9 +147,15 @@ importers:
 
   packages/aishell-ops-deploy:
     dependencies:
+      '@deepseek-ai/dsh-mcp-client':
+        specifier: 0.2.0-rc.1
+        version: 0.2.0-rc.1(adf7d7ea6da6ef13214a8d95303347aa)
       '@huaweicloud/aishell-dsh-credentials-store':
         specifier: workspace:*
         version: link:../credentials-store
+      '@modelcontextprotocol/client':
+        specifier: 2.0.0
+        version: 2.0.0
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ^4.0.4
@@ -157,6 +163,9 @@ importers:
       '@deepseek-ai/cordis-plugin-loader':
         specifier: ^1.0.5
         version: 1.0.5(@deepseek-ai/cordis@4.0.4)(node-addon-require-builtin@0.1.6)
+      '@deepseek-ai/dsh-tools':
+        specifier: 0.2.0-rc.1
+        version: 0.2.0-rc.1(36940444868c3bdd7187eceb3e076533)
       tsdown:
         specifier: ^0.10.0
         version: 0.10.2(typescript@5.9.3)

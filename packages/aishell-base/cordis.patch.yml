@@ -22,6 +22,3 @@
 - insert:
     - id: aishell-ops-deploy
       name: '@huaweicloud/aishell-dsh-ops-deploy'
-      config:
-        command: npx
-        args: ['-y', '@huaweidevtools/mcp-huaweicloud-ops-deploy']
