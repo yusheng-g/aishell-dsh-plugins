@@ -1,18 +1,18 @@
 /**
  * aishell credentials host plugin.
  *
- * Declares the Huawei Cloud AK/SK form as this plugin's Cordis Config — the
- * profile-owned settings model: volatile `role('secret')` fields the Settings
- * surfaces edit through the active profile, with no separately registered
- * settings namespace. The browser half in `src/client/` renders the section.
+ * Owns Huawei Cloud AK/SK end to end: the browser half POSTs them to an
+ * authenticated Host route, this half verifies them against Huawei Cloud IAM,
+ * and only a verified set reaches the credential store (OS keyring with
+ * memory fallback). Secrets never enter the settings document, so the profile
+ * carries no plaintext at any point and the write path never touches the HMR
+ * transaction that settings edits run inside.
  *
- * The credential store (OS keyring with memory fallback) stays the sole
- * durable secret store: incoming values are verified against the Huawei
- * Cloud IAM API and only on success transferred into the store, then cleared
- * from the config, so the profile document carries no plaintext once the
- * transfer settles. Non-secret `credentialsStored`, the verified account
- * name `accessKeyIdHint`, and a `lastError` verdict stay behind for the
- * browser half, which cannot reach the keyring.
+ * The route is registered through `ctx.connection.fetch`, the framework's
+ * authenticated browser↔Host channel. Only the non-secret presence flag
+ * `credentialsStored` and the verified account name `accessKeyIdHint` reach
+ * the settings document, where the browser half reads them for the composer
+ * chip and the settings section.
  *
  * This plugin owns credential management; `aishell-tokenhub` only consumes the
  * stored credentials.
@@ -22,21 +22,17 @@
 
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-// Type-only: pulls the ctx.settings merge (SettingsForms).
+// Type-only: pulls the ctx.connection merge (the authenticated fetch registry).
+import type {} from '@deepseek-ai/dsh-client-connection'
+// Type-only: pulls the ctx.settings merge (SettingsForms) and the Fiber.entry
+// merge (the Loader row whose id is this entry's settings namespace).
 import type {} from '@deepseek-ai/dsh-settings'
-// Type-only: pulls the loader Events merge (the 'loader/volatile-update' key).
 import type {} from '@deepseek-ai/cordis-plugin-loader'
-import { createCredentialsStore } from '@huaweicloud/aishell-dsh-credentials-store'
+import { createCredentialsStore, type CredentialsStore } from '@huaweicloud/aishell-dsh-credentials-store'
 import { sign } from '@huaweicloud/aishell-dsh-credentials-store/signer'
 
-/** Plugin config — every field volatile, so settings edits apply without remounting the plugin. */
+/** Plugin config — non-secret status the browser half reads. */
 export interface Config {
-  /** Huawei Cloud Access Key Id; verified, transferred to the credential store, then cleared. */
-  accessKeyId: Volatile<string>
-  /** Huawei Cloud Secret Access Key; verified, transferred to the credential store, then cleared. */
-  secretAccessKey: Volatile<string>
-  /** Optional temporary Security Token; verified, transferred to the credential store, then cleared. */
-  securityToken: Volatile<string>
   /** Presence flag the browser half reads; true once credentials reached the store. */
   credentialsStored: Volatile<boolean>
   /** Account name the Host's IAM verification wrote; the composer hint chip reads it. */
@@ -45,11 +41,12 @@ export interface Config {
   lastError: Volatile<string>
 }
 
-/** Settings schema for this entry — secret fields redacted on the wire. */
+/**
+ * Settings schema for this entry. Secrets are deliberately absent: they travel
+ * over the credential route into the credential store, never through a
+ * settings document.
+ */
 export const Config = z.object({
-  accessKeyId: z.string().role('secret').default('').volatile(),
-  secretAccessKey: z.string().role('secret').default('').volatile(),
-  securityToken: z.string().role('secret').default('').volatile(),
   credentialsStored: z.boolean().default(false).volatile(),
   accessKeyIdHint: z.string().default('').volatile(),
   lastError: z.string().default('').volatile(),
@@ -62,6 +59,23 @@ const TOKEN_ACCOUNT = 'HW_SECURITY_TOKEN'
 
 /** IAM endpoint host. */
 const IAM_HOST = 'iam.myhuaweicloud.com'
+
+/** Route the browser half reads status from and saves credentials to. */
+const CREDENTIALS_PATH = '/api/aishell/credentials'
+/** Route the browser half clears credentials through (fetch routes have no DELETE). */
+const CLEAR_PATH = '/api/aishell/credentials/clear'
+
+/** Largest credential body accepted; a real payload is well under 1 KiB. */
+const MAX_BODY_BYTES = 8 * 1024
+
+/** Verification outcome carried back to the browser. */
+interface SaveResult {
+  readonly ok: boolean
+  /** Verified account (domain) name; present only on success. */
+  readonly accountName?: string
+  /** User-readable failure; present only on rejection. */
+  readonly error?: string
+}
 
 /**
  * Verify credentials against Huawei Cloud IAM and return the account name.
@@ -96,123 +110,202 @@ async function verifyCredentials(ak: string, sk: string, securityToken?: string)
   return name
 }
 
+/** One JSON error response the browser half renders verbatim. */
+function jsonError(status: number, message: string): Response {
+  return Response.json({ ok: false, error: message }, { status })
+}
+
+/** Read a bounded JSON object body, or throw a user-readable message. */
+async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
+  const text = await request.text()
+  if (text.length > MAX_BODY_BYTES) throw new Error('请求体过大')
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw new Error('请求体不是合法 JSON')
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('请求体必须是 JSON 对象')
+  }
+  return parsed as Record<string, unknown>
+}
+
+/** Narrow one optional string field; absent and empty both read as undefined. */
+function optionalString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? value : undefined
+}
+
+/** Collaborators the credential routes run against; injected so they are testable. */
+export interface CredentialRoutesDeps {
+  /** Durable credential store the verified set is transferred into. */
+  readonly store: CredentialsStore
+  /** Verifies AK/SK (and optional token) against Huawei Cloud IAM; resolves the account name. */
+  readonly verify: (ak: string, sk: string, token?: string) => Promise<string>
+  /** Records the non-secret status the browser half reads. */
+  readonly recordStatus: (ops: Parameters<Context['settings']['mutate']>[1]) => void
+  /** Reads the cached account-name hint for the status response. */
+  readonly hint: () => string
+}
+
+/**
+ * The three credential routes, bound to their collaborators.
+ *
+ * Returned as plain `(request) => Promise<Response>` handlers so a test can
+ * drive them with a real `Request` and assert on the `Response` alone — the
+ * behavior worth pinning is that a rejected credential stores nothing and that
+ * no response ever carries a secret.
+ */
+export function createCredentialRoutes(deps: CredentialRoutesDeps): {
+  get: () => Promise<Response>
+  save: (request: Request) => Promise<Response>
+  clear: () => Promise<Response>
+} {
+  const { store, verify, recordStatus, hint } = deps
+
+  return {
+    // Status only. This view has no slot a secret could ride in.
+    get: (): Promise<Response> => Promise.resolve(Response.json(
+      {
+        configured: Boolean(store.get(AK_ACCOUNT) && store.get(SK_ACCOUNT)),
+        accountName: hint(),
+      },
+      { headers: { 'cache-control': 'no-store' } },
+    )),
+
+    // Verify against IAM, and only then transfer into the credential store.
+    // A rejected set stores nothing and leaves the keyring untouched.
+    save: async (request: Request): Promise<Response> => {
+      let body: Record<string, unknown>
+      try {
+        body = await readJsonBody(request)
+      } catch (error) {
+        return jsonError(400, error instanceof Error ? error.message : String(error))
+      }
+      const ak = optionalString(body.accessKeyId)
+      const sk = optionalString(body.secretAccessKey)
+      const token = optionalString(body.securityToken)
+      if (!ak || !sk) return jsonError(400, 'Access Key 与 Secret Key 均为必填')
+
+      let accountName: string
+      try {
+        accountName = await verify(ak, sk, token)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        recordStatus([{ op: 'set', path: ['lastError'], value: message }])
+        return Response.json({ ok: false, error: message } satisfies SaveResult, { status: 422 })
+      }
+
+      try {
+        // The complete set is written together, so a rotation can never leave
+        // one half of a previous credential pair behind.
+        store.delete(AK_ACCOUNT)
+        store.delete(SK_ACCOUNT)
+        store.delete(TOKEN_ACCOUNT)
+        store.set(AK_ACCOUNT, ak)
+        store.set(SK_ACCOUNT, sk)
+        // A save without a token removes a previously stored one.
+        if (token) store.set(TOKEN_ACCOUNT, token)
+      } catch (error) {
+        const message = `凭据已验证，但写入凭据存储失败：${error instanceof Error ? error.message : String(error)}`
+        recordStatus([{ op: 'set', path: ['lastError'], value: message }])
+        return jsonError(500, message)
+      }
+
+      recordStatus([
+        { op: 'set', path: ['credentialsStored'], value: true },
+        { op: 'set', path: ['accessKeyIdHint'], value: accountName },
+        { op: 'unset', path: ['lastError'] },
+      ])
+      return Response.json({ ok: true, accountName } satisfies SaveResult)
+    },
+
+    // Fetch routes have no DELETE, so clearing is a POST.
+    clear: (): Promise<Response> => {
+      store.delete(AK_ACCOUNT)
+      store.delete(SK_ACCOUNT)
+      store.delete(TOKEN_ACCOUNT)
+      recordStatus([
+        { op: 'set', path: ['credentialsStored'], value: false },
+        { op: 'unset', path: ['accessKeyIdHint'] },
+        { op: 'unset', path: ['lastError'] },
+      ])
+      return Promise.resolve(Response.json({ ok: true } satisfies SaveResult))
+    },
+  }
+}
+
 export const name = 'aishell-client-credentials'
-export const inject = ['settings']
+export const inject = ['settings', 'connection']
 
 export function apply(ctx: Context, config: Config): void {
-  const store = createCredentialsStore()
+  const store: CredentialsStore = createCredentialsStore()
   // Settings namespace of this entry is the Loader row id; absent when mounted
-  // without the Loader, where there is no profile document to clear.
+  // without the Loader, where there is no profile document to record status in.
   const ns = ctx.fiber.entry?.options.id
-  let stored = config.credentialsStored.get()
 
-  /** Write one mutate batch to the profile document; a refused write only logs. */
-  const write = (ops: Parameters<typeof ctx.settings.mutate>[1]): void => {
+  /** Record the non-secret status the browser half reads; a refused write only logs. */
+  const recordStatus = (ops: Parameters<typeof ctx.settings.mutate>[1]): void => {
     if (ns === undefined) return
     void ctx.settings.mutate(ns, ops).catch((error: unknown) => {
-      // A refused write leaves the fields in the profile document; the next
-      // activation retries the transfer, so this is logged, not fatal.
+      // The route already answered the browser; a refused status write only
+      // means the chip keeps its previous value until the next successful one.
       ctx.logger.warn(error)
     })
   }
 
-  /**
-   * Transfer config-held secrets into the store, then clear them from the
-   * profile document. Incoming values are verified against IAM first: on
-   * success the keyring is written and the account-name hint replaces the
-   * plaintext; on failure the plaintext is cleared and `lastError` carries
-   * the verdict, with the keyring untouched.
-   */
-  const settle = (): void => {
-    const accessKeyId = config.accessKeyId.get()
-    const secretAccessKey = config.secretAccessKey.get()
-    const securityToken = config.securityToken.get()
-    if (accessKeyId || secretAccessKey || securityToken) {
-      void verifyCredentials(accessKeyId, secretAccessKey, securityToken || undefined)
-        .then((accountName) => {
-          // Verified — write the complete set to the keyring.
-          store.delete(AK_ACCOUNT)
-          store.delete(SK_ACCOUNT)
-          store.delete(TOKEN_ACCOUNT)
-          store.set(AK_ACCOUNT, accessKeyId)
-          store.set(SK_ACCOUNT, secretAccessKey)
-          // A save without a token removes a previously stored one, so rotation cannot leave a stale token behind.
-          if (securityToken) { store.set(TOKEN_ACCOUNT, securityToken) } else { store.delete(TOKEN_ACCOUNT) }
-          stored = true
-          write([
-            { op: 'unset', path: ['accessKeyId'] },
-            { op: 'unset', path: ['secretAccessKey'] },
-            { op: 'unset', path: ['securityToken'] },
-            { op: 'set', path: ['credentialsStored'], value: true },
-            { op: 'set', path: ['accessKeyIdHint'], value: accountName },
-            { op: 'unset', path: ['lastError'] },
-          ])
-        })
-        .catch((error: unknown) => {
-          // Verification failed — do NOT store. Clear the plaintext and
-          // surface the error so the form can show it.
-          write([
-            { op: 'unset', path: ['accessKeyId'] },
-            { op: 'unset', path: ['secretAccessKey'] },
-            { op: 'unset', path: ['securityToken'] },
-            { op: 'set', path: ['lastError'], value: error instanceof Error ? error.message : String(error) },
-          ])
-        })
-      return
-    }
-    // All three empty with the flag lowered: the user cleared the credentials.
-    if (stored && !config.credentialsStored.get()) {
-      store.delete(AK_ACCOUNT)
-      store.delete(SK_ACCOUNT)
-      store.delete(TOKEN_ACCOUNT)
-      stored = false
-      write([
-        { op: 'unset', path: ['accessKeyIdHint'] },
-        { op: 'unset', path: ['lastError'] },
-      ])
-    }
-  }
+  const routes = createCredentialRoutes({
+    store,
+    verify: verifyCredentials,
+    recordStatus,
+    hint: () => config.accessKeyIdHint.get(),
+  })
 
-  // The keyring is the sole source of truth for credential presence. On boot
-  // we reconcile the config-held cache against it: a complete keyring gets its
-  // account-name hint re-verified (IAM is fast; if unreachable the hint falls
-  // back to a masked AK so the UI is not stuck), and a stale stored flag over
-  // an empty keyring is cleared before any UI reads it.
+  // One registration per path: the route registry keys on the path and holds a
+  // method set, so GET and POST on the same path must share one entry.
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: CREDENTIALS_PATH,
+    methods: ['GET', 'POST'],
+    requestBody: 'buffered',
+    fetch: (request: Request): Promise<Response> => (
+      request.method === 'GET' ? routes.get() : routes.save(request)
+    ),
+  }), 'aishell-credentials: credentials route')
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: CLEAR_PATH,
+    methods: ['POST'],
+    requestBody: 'buffered',
+    fetch: routes.clear,
+  }), 'aishell-credentials: clear route')
+
+  // The keyring is the source of truth, so on boot the stored flag is made to
+  // agree with it. Verification is deliberately not repeated here: a transient
+  // network failure must never rewrite a credential the user already stored.
+  const stored = config.credentialsStored.get()
   const ak = store.get(AK_ACCOUNT)
   const sk = store.get(SK_ACCOUNT)
-  const token = store.get(TOKEN_ACCOUNT)
-  if (ak && sk) {
-    void verifyCredentials(ak, sk, token)
+  if (stored && !(ak && sk)) {
+    recordStatus([
+      { op: 'set', path: ['credentialsStored'], value: false },
+      { op: 'unset', path: ['accessKeyIdHint'] },
+    ])
+  } else if (!stored && ak && sk) {
+    recordStatus([{ op: 'set', path: ['credentialsStored'], value: true }])
+  } else if (ak && sk && config.accessKeyIdHint.get() === '') {
+    // Credentials are present but no account name was ever recorded (a fresh
+    // keyring, or a hint lost with the profile). Re-verify to fill it in; a
+    // failure leaves the stored credential untouched.
+    void verifyCredentials(ak, sk, store.get(TOKEN_ACCOUNT))
       .then((accountName) => {
-        write([
-          { op: 'set', path: ['credentialsStored'], value: true },
-          { op: 'set', path: ['accessKeyIdHint'], value: accountName },
-          { op: 'unset', path: ['lastError'] },
-        ])
+        recordStatus([{ op: 'set', path: ['accessKeyIdHint'], value: accountName }])
       })
       .catch(() => {
-        write([
-          { op: 'set', path: ['credentialsStored'], value: true },
-          { op: 'set', path: ['accessKeyIdHint'], value: ak.length > 10 ? `${ak.slice(0, 6)}...${ak.slice(-4)}` : 'AK' },
-        ])
+        // Unreachable or rejected on boot: leave the credential alone and let
+        // the chip fall back to its unconfigured prompt.
       })
-  } else if (stored) {
-    // Config says stored but the keyring is empty/partial — clear the stale flag.
-    store.delete(AK_ACCOUNT)
-    store.delete(SK_ACCOUNT)
-    store.delete(TOKEN_ACCOUNT)
-    stored = false
-    write([
-      { op: 'unset', path: ['credentialsStored'] },
-      { op: 'unset', path: ['accessKeyIdHint'] },
-      { op: 'unset', path: ['lastError'] },
-    ])
   }
 
-  // Values can sit in the profile document after a crashed clear or a manual
-  // patch edit; a keyring backend failing here must not fail activation.
-  try { settle() } catch (error) { ctx.logger.warn(error) }
-  ctx.on('loader/volatile-update', () => { settle() })
   // The browser half renders its own settings section; suppress the auto-generated page.
   ctx.effect(() => ctx.settings.configure({ auto: false }, ctx.fiber))
 }

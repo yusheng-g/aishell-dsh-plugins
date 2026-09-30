@@ -2,13 +2,13 @@
  * AI Shell credentials settings section.
  *
  * Renders three password inputs (Access Key ID, Secret Access Key, optional
- * Security Token) with a save button. Presence of already-stored credentials
- * and the Host's verification verdict arrive through the `credentials` hooks
- * compartment (values never cross the wire — secrets are redacted, and the
- * Host clears them from the config after transferring to the credential
- * store). Save commits the plaintext and polls the status snapshot until the
- * Host's IAM verification writes its verdict: the account-name hint on
- * success, `lastError` on failure.
+ * Security Token) with a save button. The plaintext goes straight to the
+ * Host's authenticated credential route, which verifies it against Huawei
+ * Cloud IAM and transfers it into the credential store; the route answers with
+ * the verdict in that same round trip, so no polling is needed. Presence of
+ * already-stored credentials arrives through the `credentials` hooks
+ * compartment as the Host-written non-secret fields — values never cross the
+ * wire in either direction.
  */
 
 import { useState, type ReactNode } from 'react'
@@ -27,26 +27,13 @@ export interface CredentialStatus {
   readonly lastError: string
 }
 
-/**
- * Poll loadStatus until the Host verification writes a verdict — the hint
- * changes (verify success writes the account name) or `lastError` is set
- * (verify failure). We track the pre-save hint so an update to already-stored
- * credentials is detected by the hint changing, not by `hasAccessKey`
- * (which stays true throughout an update). Times out after 10s.
- */
-async function waitForVerdict(
-  loadStatus: (() => CredentialStatus) | undefined,
-  prevHint: string,
-): Promise<CredentialStatus | undefined> {
-  if (!loadStatus) return undefined
-  const deadline = Date.now() + 10_000
-  while (Date.now() < deadline) {
-    const s = loadStatus()
-    if (s.lastError) return s
-    if (s.accessKeyIdHint !== prevHint) return s
-    await new Promise((r) => setTimeout(r, 300))
-  }
-  return loadStatus()
+/** Verdict the Host credential route returns for a save or clear. */
+export interface SaveVerdict {
+  readonly ok: boolean
+  /** Verified account name; present only on success. */
+  readonly accountName?: string
+  /** User-readable failure; present only on rejection. */
+  readonly error?: string
 }
 
 /** Injected callbacks bound in apply() and spread as props by the renderer. */
@@ -55,12 +42,10 @@ export interface AishellCredentialsInjected {
     /** Credential presence + verification verdict, rebound by the renderer as useCredentials. */
     credentials: SnapshotStore<CredentialStatus>
   }
-  /** Current status snapshot; polled after save until the Host verification writes its verdict. */
-  loadStatus: () => CredentialStatus
-  /** Save AK/SK/SecurityToken to the Host entry config (Host verifies, then transfers them to the credential store). */
-  save: (accessKeyId: string, secretAccessKey: string, securityToken?: string) => Promise<void>
+  /** Store AK/SK/SecurityToken through the Host credential route (Host verifies against IAM, then transfers to the credential store). */
+  save: (accessKeyId: string, secretAccessKey: string, securityToken?: string) => Promise<SaveVerdict>
   /** Clear all credentials from the credential store. */
-  clear: () => Promise<void>
+  clear: () => Promise<SaveVerdict>
 }
 
 /** Full component props: section owner share + inject face. */
@@ -70,7 +55,7 @@ export type AishellCredentialsSectionProps =
 
 /** Render the credentials form. */
 export function AishellCredentialsSection(props: AishellCredentialsSectionProps): ReactNode {
-  const { save, clear, loadStatus } = props
+  const { save, clear } = props
   const status = props.useCredentials(snapshot => snapshot)
   const [ak, setAk] = useState('')
   const [sk, setSk] = useState('')
@@ -84,17 +69,14 @@ export function AishellCredentialsSection(props: AishellCredentialsSectionProps)
     if (!ak || !sk) { setError('Access Key and Secret Key are required'); return }
     setSaving(true); setError(undefined); setSaved(false)
     try {
-      // save() commits the plaintext to the entry config and returns
-      // immediately — the Host verifies against IAM asynchronously. Poll
-      // loadStatus until the Host writes a verdict (hint change on success,
-      // lastError on failure), with a timeout.
-      await save(ak, sk, token || undefined)
-      setAk(''); setSk(''); setToken('')
-      const verdict = await waitForVerdict(loadStatus, status.accessKeyIdHint)
-      if (verdict?.lastError) {
-        setError(verdict.lastError)
-      } else {
+      // The route verifies against IAM before storing, so its verdict is the
+      // whole answer: a rejection stored nothing and left the keyring as it was.
+      const verdict = await save(ak, sk, token || undefined)
+      if (verdict.ok) {
+        setAk(''); setSk(''); setToken('')
         setSaved(true)
+      } else {
+        setError(verdict.error ?? '凭据保存失败')
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -106,7 +88,9 @@ export function AishellCredentialsSection(props: AishellCredentialsSectionProps)
   const onClear = async (): Promise<void> => {
     setSaving(true); setError(undefined)
     try {
-      await clear()
+      const verdict = await clear()
+      if (!verdict.ok) setError(verdict.error ?? '清除凭据失败')
+      else setSaved(false)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -202,17 +186,17 @@ export function AishellCredentialsSection(props: AishellCredentialsSectionProps)
           <div style={fieldStyle}>
             <span style={labelStyle}>Access Key</span>
             <input type="password" value={ak} onChange={e => setAk(e.target.value)}
-              style={inputStyle} placeholder="HPUAQB..." autoComplete="off" />
+              style={inputStyle} placeholder="Huawei Access Key" autoComplete="off" />
           </div>
           <div style={fieldStyle}>
             <span style={labelStyle}>Secret Key</span>
             <input type="password" value={sk} onChange={e => setSk(e.target.value)}
-              style={inputStyle} placeholder="••••••••" autoComplete="off" />
+              style={inputStyle} placeholder="Huawei Secret Key" autoComplete="off" />
           </div>
           <div style={fieldStyle}>
             <span style={labelStyle}>Security Token (optional)</span>
             <input type="password" value={token} onChange={e => setToken(e.target.value)}
-              style={inputStyle} placeholder="temporary token" autoComplete="off" />
+              style={inputStyle} placeholder="Huawei Security Token" autoComplete="off" />
           </div>
 
           {error && <p style={{ margin: 0, fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-state-warn-label)' }}>{error}</p>}

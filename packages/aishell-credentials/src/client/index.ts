@@ -1,12 +1,14 @@
 /**
  * Browser-half entry: registers the AI Shell credentials section into the
- * web Settings page, plus the account hint chip under the composer. The
- * section edits this plugin's Host entry config (`aishell-client-credentials`)
- * through `ctx.configForms`; the Host half verifies written credentials
- * against Huawei Cloud IAM, transfers them into the credential store, and
- * clears them from the profile document, leaving the `credentialsStored`
- * presence flag, the verified account-name `accessKeyIdHint`, and a
- * `lastError` verdict the section reports.
+ * web Settings page, plus the account hint chip under the composer.
+ *
+ * Secrets never travel through the settings document. The section POSTs the
+ * plaintext to the Host's authenticated credential route
+ * (`api/aishell/credentials`), where it is verified against Huawei Cloud IAM
+ * and transferred into the credential store; the route answers with the
+ * verdict in the same round trip. Only the non-secret presence flag and the
+ * verified account name come back through `ctx.configForms`, which the section
+ * and the composer chip read.
  *
  * @module @huaweicloud/aishell-dsh-client-credentials/client
  */
@@ -23,30 +25,62 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 // Type-only: pulls the Conversation slot contracts ('conversation.composer.dock').
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { AishellCredentialsSection } from './AishellCredentialsSection.tsx'
-import type { AishellCredentialsInjected, CredentialStatus } from './AishellCredentialsSection.tsx'
+import type { AishellCredentialsInjected, CredentialStatus, SaveVerdict } from './AishellCredentialsSection.tsx'
 import { AishellAccountHint, type AishellAccountHintInjected } from './AishellAccountHint.tsx'
+import { NS, zh, en } from './locales.ts'
 
-/** Config fields of the Host entry this section edits. */
+/** Non-secret status fields of the Host entry this page reads. */
 interface AishellSettings {
-  readonly accessKeyId?: string
-  readonly secretAccessKey?: string
-  readonly securityToken?: string
   readonly credentialsStored?: boolean
   readonly accessKeyIdHint?: string
   readonly lastError?: string
 }
 
-/** Host entry id (= settings namespace) this page edits. */
+/** Host entry id (= settings namespace) this page reads status from. */
 const AISHELL_CREDENTIALS_NS = 'aishell-client-credentials'
+
+/**
+ * Host credential route, written document-relative: the served index carries
+ * `<base href="./">`, so the leading slash is stripped and the request lands on
+ * the same origin that served the page — which is what carries the browser
+ * session cookie the route's authentication fence requires.
+ */
+const CREDENTIALS_ROUTE = 'api/aishell/credentials'
+/** Clear route; the Host's fetch registry has no DELETE, so clearing is a POST. */
+const CLEAR_ROUTE = 'api/aishell/credentials/clear'
+
+/**
+ * POST one JSON body to a Host credential route and read back its verdict.
+ * A non-JSON or unreadable body is reported as a transport failure rather than
+ * thrown, so the form shows a message instead of an unhandled rejection.
+ */
+async function postJson(route: string, body?: unknown): Promise<SaveVerdict> {
+  try {
+    const response = await fetch(route, {
+      method: 'POST',
+      ...(body === undefined
+        ? {}
+        : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+    })
+    const verdict = await response.json() as SaveVerdict
+    return verdict
+  } catch (error) {
+    return { ok: false, error: `无法连接宿主凭据服务：${error instanceof Error ? error.message : String(error)}` }
+  }
+}
 
 /** Required services. */
 export const inject = ['slots', 'locale', 'configForms']
 
 export function apply(ctx: ClientContext): void {
+  // Register the `aishell` locale namespace so the dock chip gets a typed `t`.
+  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'aishell-credentials: dictionaries')
+  const t = ctx.locale.bind(NS)
+
   const form = ctx.configForms.get<AishellSettings>(AISHELL_CREDENTIALS_NS)
   // Presence + verdict the section and the hint chip report: the Host-written
-  // non-secret fields, never the secret fields (the Host clears those after
-  // transferring to the keyring).
+  // non-secret fields. Secrets never appear here — they live in the credential
+  // store, which the browser half has no route to read.
   const status = createSnapshotStore<CredentialStatus>({
     hasAccessKey: false,
     hasSecretKey: false,
@@ -76,29 +110,15 @@ export function apply(ctx: ClientContext): void {
       label: () => 'AI Shell',
       inject: (): AishellCredentialsInjected => ({
         hooks: { credentials: status },
-        loadStatus: () => status.getSnapshot(),
-        save: async (accessKeyId, secretAccessKey, securityToken) => {
-          // One atomic mutate so the Host transfer sees all three values at once.
-          const accepted = await form.mutate([
-            { op: 'set', path: ['accessKeyId'], value: accessKeyId },
-            { op: 'set', path: ['secretAccessKey'], value: secretAccessKey },
-            securityToken !== undefined
-              ? { op: 'set', path: ['securityToken'], value: securityToken }
-              : { op: 'unset', path: ['securityToken'] },
-          ])
-          if (!accepted) throw new Error('the host refused the write')
-        },
-        clear: async () => {
-          // Blanking the secrets alongside the flag makes Clear win over a
-          // transfer still in flight, which would otherwise re-store them.
-          const accepted = await form.mutate([
-            { op: 'unset', path: ['accessKeyId'] },
-            { op: 'unset', path: ['secretAccessKey'] },
-            { op: 'unset', path: ['securityToken'] },
-            { op: 'set', path: ['credentialsStored'], value: false },
-          ])
-          if (!accepted) throw new Error('the host refused the write')
-        },
+        save: (accessKeyId, secretAccessKey, securityToken) => postJson(
+          CREDENTIALS_ROUTE,
+          {
+            accessKeyId,
+            secretAccessKey,
+            ...(securityToken === undefined ? {} : { securityToken }),
+          },
+        ),
+        clear: () => postJson(CLEAR_ROUTE),
       }),
     }, AishellCredentialsSection))), 'aishell-credentials: settings section')
 
@@ -111,6 +131,7 @@ export function apply(ctx: ClientContext): void {
       name: 'conversation.composer.dock',
       id: 'aishell-account',
       order: 30,
-      inject: (): AishellAccountHintInjected => ({ hooks: { credentials: status } }),
+      locale: NS,
+      inject: (): AishellAccountHintInjected => ({ hooks: { credentials: status }, t }),
     }, AishellAccountHint)), 'aishell-credentials: account hint chip')
 }
