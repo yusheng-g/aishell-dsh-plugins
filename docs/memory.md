@@ -33,7 +33,8 @@
 12. [凭据 seam（本次未采用，但要知道）](#12-凭据-seam本次未采用但要知道)
 13. [诊断方法论](#13-诊断方法论)
 14. [安全：密钥处理](#14-安全密钥处理)
-15. [速查表](#15-速查表)
+15. [测试绝不能碰真实环境](#15-测试绝不能碰真实环境)
+16. [速查表](#16-速查表)
 
 ---
 
@@ -1115,9 +1116,179 @@ API 是**同步**的：`get` / `set` / `delete` / `has`。默认 service 名 `'a
 
 ---
 
-## 15. 速查表
+## 15. 测试绝不能碰真实环境
 
-### 15.1 我要做 X，该用什么
+**这一节是血写的。** 同一类事故在本仓库发生过**两次**，两次都是我（Claude）造成的，
+两次都破坏了真实凭据，而且**都是静默的**——测试全绿，只有用户后来调不通才发现。
+
+### 15.1 反面教材：`vi.mock` 拦不住 `createRequire`
+
+`KeyringBackend` 这样加载原生绑定：
+
+```ts
+// packages/credentials-store/src/backends/keyring.ts:21
+const require = createRequire(import.meta.url)
+function loadKeyring(): KeyringModule {
+  if (keyringModule === undefined) keyringModule = require('@napi-rs/keyring') as KeyringModule
+  return keyringModule
+}
+```
+
+`vi.mock('@napi-rs/keyring')` **对它完全无效**——mock 被静默忽略，真实模块照用。
+于是测试里的 fixture 被写进了**开发者的真实 keyring**：
+
+```ts
+// 曾经的 packages/aishell-tokenhub/tests/gateway.spec.ts —— 错误写法
+vi.mock('@napi-rs/keyring', () => ({ Entry: MockEntry }))   // ← 无效！被忽略
+const keyring = createCredentialsStore({ service: 'aishell-dsh' })
+keyring.set('HW_ACCESS_KEY', 'test-ak')                      // ← 写进了真实 keyring
+keyring.set('HW_SECRET_KEY', 'test-sk')
+keyring.set('HW_SECURITY_TOKEN', 'test-sts-token')
+```
+
+**后果**（真实发生）：
+
+- 真实 AK/SK 被覆盖成 `test-ak` / `test-sk`
+- 凭空多出一个 `HW_SECURITY_TOKEN`（用户原本没有）
+- 网关报 `403 {"code":"auth","message":"AK not in whitelist"}`——因为 `test-ak` 才 7 字符，
+  真实 AK 是 20 位
+- **UI 依然全绿**，因为状态端点只看"是否已配置 + 账号名"，不回读凭据本身
+
+**为什么难查**：症状（网关 403）和病因（几小时前跑的单元测试）之间毫无关联。
+
+### 15.2 正确写法：用包自己的测试钩子
+
+`credentials-store` 专门为此提供了接缝：
+
+```ts
+// packages/credentials-store/src/backends/keyring.ts:31
+/** @internal Test hook: inject a mock keyring module (vi.mock cannot intercept createRequire). */
+export function __setKeyringModule(mock: KeyringModule | undefined): void {
+  keyringModule = mock
+}
+```
+
+```ts
+// ✅ packages/aishell-tokenhub/tests/gateway.spec.ts —— 正确写法
+import { createCredentialsStore, __setKeyringModule } from '@huaweicloud/aishell-dsh-credentials-store'
+
+class MockEntry {
+  constructor(private readonly service: string, private readonly account: string) {}
+  private key(): string { return `${this.service}:${this.account}` }
+  setPassword(v: string): void { /* 记到内存 Map */ }
+  getPassword(): string | null { /* 从内存 Map 读 */ }
+  deletePassword(): void { /* 从内存 Map 删 */ }
+}
+
+// 必须在任何 KeyringBackend 被构造之前注入
+__setKeyringModule({ Entry: MockEntry })
+```
+
+**注意 `__setKeyringModule` 是模块级状态**：一旦设置，同一进程内所有
+`createCredentialsStore()` 都走这个 mock。测试文件之间由 vitest 的进程隔离兜底。
+
+**另一条更干净的路**：不要去 mock 存储层，而是**注入 store**。
+`aishell-credentials` 的 `createCredentialRoutes(deps)` 就是为这个设计的——
+直接用 `MemoryBackend`，一行 mock 都不需要：
+
+```ts
+import { MemoryBackend } from '@huaweicloud/aishell-dsh-credentials-store'
+const routes = createCredentialRoutes({ store: new MemoryBackend(), verify, ... })
+```
+
+`MemoryBackend` 是**纯进程内 `Map`**（`backends/memory.ts`），不碰任何外部状态。
+**凡是能依赖注入的，就不要 mock。**
+
+### 15.3 规律：什么时候 `vi.mock` 会静默失效
+
+`vi.mock` 拦截的是 **ESM/CJS 的模块解析**。以下情况它拦不住：
+
+| 情况 | 例子 |
+|---|---|
+| `createRequire(...)` 懒加载 | `KeyringBackend` 加载 `@napi-rs/keyring` |
+| 原生插件 / `.node` 绑定 | napi-rs、node-gyp 产物 |
+| `require()` 动态路径 | `require(someVar)` |
+| 模块级 `const x = require(...)` | 在测试文件被求值**之前**就已固定 |
+
+**判别方法**：看目标模块是不是通过 `require` 拿的。若是，`vi.mock` 基本无效。
+
+### 15.4 自动防护：`vitest.setup.ts`
+
+**不要再依赖自觉。** 根目录的 `vitest.setup.ts` 已在每个测试进程启动时把真实环境封死
+（`vitest.config.ts` 的 `setupFiles` 加载它）：
+
+| 防护 | 做法 |
+|---|---|
+| **密封 OS keyring** | `__setKeyringModule` 装一个构造函数即抛错的桩。任何 keyring 访问都会失败，并给出修复指引 |
+| **重定向 home 派生路径** | `DSH_HOME` 与 `HOME` 都指向 `mkdtempSync(tmpdir()/aishell-test-home-*)`，使 `FingerprintBackend` 落到一次性目录，而不是 `~/.dsh` |
+| **功能自检** | 启动时用 `createCredentialsStore()` 探一次：若返回 `KeyringBackend`，说明密封失效，**直接抛错终止**，绝不带着假安全感继续跑 |
+
+自检是**功能性**的而非检查标志位——这正是它的价值：密封若悄悄失效，测试会当场失败，
+而不是恢复成"看起来通过、实际在写真实环境"。
+
+**验证过的实际效果**：
+
+```
+createCredentialsStore()  →  FingerprintBackend   （keyring 被密封，自动回落）
+DSH_HOME                  →  /tmp/aishell-test-home-7RcTIn
+直接 new KeyringBackend() →  抛错："Refusing to touch the real OS keyring from a test …"
+```
+
+**逃生舱**：测试确实要碰真实存储时，显式开启（会打印醒目警告）：
+
+```sh
+AISHELL_TEST_ALLOW_REAL_MACHINE_STATE=1 npx vitest run
+```
+
+优先用桩；只在"被测对象就是真实存储"时才用它。
+
+### 15.5 仍然应该手动验证：哨兵法
+
+自动防护挡住了已知路径，但**新代码可能引入新的泄漏路径**（新的配置文件、新的外部服务）。
+改动测试基础设施之后，仍建议用哨兵法确认：
+
+```sh
+# 1. 放哨兵进真实 keyring
+printf '%s' 'SENTINEL' | secret-tool store --label='sentinel' \
+  service aishell-dsh username HW_ACCESS_KEY
+
+# 2. 跑测试
+npx vitest run
+
+# 3. 检查哨兵
+secret-tool lookup service aishell-dsh username HW_ACCESS_KEY
+#    SENTINEL → ✓ 没碰真实 keyring
+#    别的值   → ✗ 有泄漏路径，必须修
+```
+
+**这一步不能省。** 我第一次"修复"时省略了它，结果没生效——直到又写坏一次才发现。
+
+### 15.6 写测试前先问三个问题
+
+1. **这个测试会不会读/写机器上的真实状态？**（keyring、`~/.dsh`、环境变量、网络）
+2. **我用的是 mock 还是依赖注入？** 优先依赖注入。
+3. **如果我搞错了，会静默毁掉什么？** 若答案是"用户的凭据/配置"，改完必须用哨兵法验证。
+
+### 15.7 跨进程状态：测试写不到，但真机会
+
+测试里的 `MemoryBackend` 是进程内的，真机是 D-Bus。两者行为**不同**，
+所以下面这条也要记住（本次事故的另一半原因）：
+
+- `secret-tool search` **会把 secret 明文打到终端**——查询时务必过滤
+  ```sh
+  secret-tool search --all service aishell-dsh 2>&1 | grep '^attribute.username'   # 只看条目名
+  ```
+- 诊断时若要把值取出来比对，**用比对而不是打印**：
+  ```sh
+  AK=$(secret-tool lookup service aishell-dsh username HW_ACCESS_KEY)
+  [ "$AK" = "$EXPECTED" ] && echo "OK" || echo "MISMATCH"
+  ```
+
+---
+
+## 16. 速查表
+
+### 16.1 我要做 X，该用什么
 
 | 需求 | 做法 |
 |---|---|
@@ -1132,8 +1303,10 @@ API 是**同步**的：`get` / `set` / `delete` / `has`。默认 service 名 `'a
 | 给组件传业务对象 | `inject: () => ({ hooks: {...}, ... })` |
 | 加宿主依赖 | `export const inject = ['serviceName']` |
 | 加客户端包依赖 | package.json `dsh.client.inject`（**包名**） |
+| **测试里要 keyring** | `__setKeyringModule({ Entry: MockEntry })`（**不是** `vi.mock`）—— §15 |
+| **测试里要凭据存储** | 直接注入 `new MemoryBackend()` —— §15.2 |
 
-### 15.2 错误信息 → 原因
+### 16.2 错误信息 → 原因
 
 | 错误 | 原因 | 解法 |
 |---|---|---|
@@ -1144,8 +1317,9 @@ API 是**同步**的：`get` / `set` / `delete` / `has`。默认 service 名 `'a
 | `Configuration for "..." is overridden by a home patch` | 被更高优先级层覆盖 | 改 profile patch，别改别的层 |
 | `Property 'x' does not exist on type 'Context'` | 缺 type-only import | §11 的表 |
 | `1 entry did not activate` | `ctx.effect` 内抛错 | 看紧随其后的堆栈 |
+| 网关 `403 AK not in whitelist` | **凭据被测试写坏了**，或凭据本身错 | 查 keyring 实际值 —— §15.1 |
 
-### 15.3 别做的事
+### 16.3 别做的事
 
 - ❌ 在 `loader/volatile-update` 里 `settings.mutate`
 - ❌ 同一路径注册两条 fetch 路由
@@ -1156,6 +1330,8 @@ API 是**同步**的：`get` / `set` / `delete` / `has`。默认 service 名 `'a
 - ❌ 在 `ctx.effect` 外做注册（会泄漏）
 - ❌ 靠未认证的 401 判断路由是否存在
 - ❌ 把会话 token / keyring secret 打进工具输出
+- ❌ **用 `vi.mock` 去 mock `createRequire` 加载的模块**（静默失效，会写坏真实环境）—— §15
+- ❌ **改完测试不验证就认为没事**（必须用哨兵法）—— §15.5
 
 ---
 
@@ -1169,6 +1345,7 @@ API 是**同步**的：`get` / `set` / `delete` / `has`。默认 service 名 `'a
 | `packages/aishell-credentials/tests/routes.spec.ts` | 路由行为契约测试（含安全断言） |
 | `packages/credentials-store/src/signer.ts` | SDK-HMAC-SHA256 签名 |
 | `packages/aishell-base/aggregate.yml` | 聚合清单；`cordis.patch.yml` 由它生成 |
+| `vitest.setup.ts` | 测试环境密封：封死真实 keyring + 重定向 home 路径 —— §15.4 |
 | `docs/deepseek-harness-guide.zh.md` | 0.1.6-alpha.2 全景指南（配合阅读） |
 
 ### 本仓库约定

@@ -57,6 +57,24 @@ const AK_ACCOUNT = 'HW_ACCESS_KEY'
 const SK_ACCOUNT = 'HW_SECRET_KEY'
 const TOKEN_ACCOUNT = 'HW_SECURITY_TOKEN'
 
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * The stored Huawei Cloud credentials changed — a verified save, or a
+     * clear. Emitted because `loader/volatile-update` is dispatched to the
+     * owning fiber only, so a plugin that *consumes* credentials (rather than
+     * owning the settings that describe them) has no other way to hear about a
+     * rotation.
+     *
+     * Listeners read the credential store themselves; this event carries no
+     * value, so a secret can never ride on it.
+     *
+     * @mode emit
+     */
+    'aishell/credentials-updated'(): void
+  }
+}
+
 /** IAM endpoint host. */
 const IAM_HOST = 'iam.myhuaweicloud.com'
 
@@ -146,6 +164,12 @@ export interface CredentialRoutesDeps {
   readonly recordStatus: (ops: Parameters<Context['settings']['mutate']>[1]) => void
   /** Reads the cached account-name hint for the status response. */
   readonly hint: () => string
+  /**
+   * Announces that the stored credentials changed, so consumers that hold a
+   * snapshot of them (the MCP subprocess env) can rebuild. Called only after
+   * the store actually changed — a rejected save stores nothing and stays silent.
+   */
+  readonly notifyChanged: () => void
 }
 
 /**
@@ -161,7 +185,7 @@ export function createCredentialRoutes(deps: CredentialRoutesDeps): {
   save: (request: Request) => Promise<Response>
   clear: () => Promise<Response>
 } {
-  const { store, verify, recordStatus, hint } = deps
+  const { store, verify, recordStatus, hint, notifyChanged } = deps
 
   return {
     // Status only. This view has no slot a secret could ride in.
@@ -217,6 +241,7 @@ export function createCredentialRoutes(deps: CredentialRoutesDeps): {
         { op: 'set', path: ['accessKeyIdHint'], value: accountName },
         { op: 'unset', path: ['lastError'] },
       ])
+      notifyChanged()
       return Response.json({ ok: true, accountName } satisfies SaveResult)
     },
 
@@ -230,6 +255,7 @@ export function createCredentialRoutes(deps: CredentialRoutesDeps): {
         { op: 'unset', path: ['accessKeyIdHint'] },
         { op: 'unset', path: ['lastError'] },
       ])
+      notifyChanged()
       return Promise.resolve(Response.json({ ok: true } satisfies SaveResult))
     },
   }
@@ -259,6 +285,7 @@ export function apply(ctx: Context, config: Config): void {
     verify: verifyCredentials,
     recordStatus,
     hint: () => config.accessKeyIdHint.get(),
+    notifyChanged: () => { ctx.emit('aishell/credentials-updated') },
   })
 
   // One registration per path: the route registry keys on the path and holds a

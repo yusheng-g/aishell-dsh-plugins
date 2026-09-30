@@ -21,16 +21,20 @@ function setup(verify: CredentialRoutesDeps['verify']): {
   routes: ReturnType<typeof createCredentialRoutes>
   store: MemoryBackend
   statusWrites: Parameters<CredentialRoutesDeps['recordStatus']>[0][]
+  /** Counts `aishell/credentials-updated` announcements the routes made. */
+  changes: Readonly<{ count: number }>
 } {
   const store = makeStore()
   const statusWrites: Parameters<CredentialRoutesDeps['recordStatus']>[0][] = []
+  const changes = { count: 0 }
   const routes = createCredentialRoutes({
     store,
     verify,
     recordStatus: (ops) => { statusWrites.push(ops) },
     hint: () => store.get('HW_ACCOUNT_HINT') ?? '',
+    notifyChanged: () => { changes.count += 1 },
   })
-  return { routes, store, statusWrites }
+  return { routes, store, statusWrites, changes }
 }
 
 /** A POST Request carrying the given JSON body for a save. */
@@ -72,6 +76,24 @@ describe('credential routes — save', () => {
     expect(statusWrites.flat().some(op => op.op === 'set' && op.path[0] === 'lastError')).toBe(true)
   })
 
+  it('announces the change only when the store actually changed', async () => {
+    const { routes, changes } = setup(() => Promise.resolve('account'))
+
+    await routes.save(saveRequest(GOOD))
+    expect(changes.count).toBe(1)
+
+    const rejecting = createCredentialRoutes({
+      store: makeStore(),
+      verify: () => Promise.reject(new Error('nope')),
+      recordStatus: () => {},
+      hint: () => '',
+      notifyChanged: () => { changes.count += 1 },
+    })
+    // A rejected save touched nothing, so no consumer should be told to rebuild.
+    await rejecting.save(saveRequest(GOOD))
+    expect(changes.count).toBe(1)
+  })
+
   it('keeps an existing credential intact when a later save is rejected', async () => {
     const { routes, store } = setup(() => Promise.resolve('account'))
     await routes.save(saveRequest(GOOD))
@@ -81,6 +103,7 @@ describe('credential routes — save', () => {
       verify: () => Promise.reject(new Error('nope')),
       recordStatus: () => {},
       hint: () => '',
+      notifyChanged: () => {},
     })
     await failing.save(saveRequest({ accessKeyId: 'BAD', secretAccessKey: 'bad' }))
 

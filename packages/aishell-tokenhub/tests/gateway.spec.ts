@@ -2,26 +2,33 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { CredentialsStore } from '@huaweicloud/aishell-dsh-credentials-store'
 
-// Mock keyring
+// In-memory keyring, injected below.
+//
+// This MUST go through `__setKeyringModule`, not `vi.mock('@napi-rs/keyring')`.
+// KeyringBackend loads the native module with `createRequire(import.meta.url)`,
+// which vi.mock cannot intercept — a mocked module name is simply ignored and
+// the real keyring is used, so the fixtures below would be written into the
+// developer's actual OS keyring and destroy their stored credentials. That is
+// not hypothetical: it happened.
 const { keyringStore } = vi.hoisted(() => ({ keyringStore: new Map<string, string>() }))
 
-vi.mock('@napi-rs/keyring', () => {
-  class MockEntry {
-    constructor(private readonly service: string, private readonly account: string) {}
-    private key(): string { return `${this.service}:${this.account}` }
-    setPassword(value: string): void { keyringStore.set(this.key(), value) }
-    getPassword(): string | null { return keyringStore.get(this.key()) ?? null }
-    deletePassword(): void { keyringStore.delete(this.key()) }
-  }
-  return { Entry: MockEntry }
-})
+class MockEntry {
+  constructor(private readonly service: string, private readonly account: string) {}
+  private key(): string { return `${this.service}:${this.account}` }
+  setPassword(value: string): void { keyringStore.set(this.key(), value) }
+  getPassword(): string | null { return keyringStore.get(this.key()) ?? null }
+  deletePassword(): void { keyringStore.delete(this.key()) }
+}
 
 // Mock fetch
 const fetchMock = vi.fn()
 vi.stubGlobal('fetch', fetchMock)
 
-const { createCredentialsStore } = await import('@huaweicloud/aishell-dsh-credentials-store')
+const { createCredentialsStore, __setKeyringModule } = await import('@huaweicloud/aishell-dsh-credentials-store')
 const { GatewayAdapter } = await import('../src/adapter.ts')
+
+// Inject before any KeyringBackend is constructed.
+__setKeyringModule({ Entry: MockEntry })
 
 const BASE_URL = 'https://test.example.com/v2'
 
