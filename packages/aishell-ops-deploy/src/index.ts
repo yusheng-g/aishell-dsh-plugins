@@ -34,10 +34,14 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+// Type-only: pulls the ctx.connection merge (the authenticated fetch registry).
+import type {} from '@deepseek-ai/dsh-client-connection'
 import type { CredentialsStore } from '@huaweicloud/aishell-dsh-credentials-store'
 import { createCredentialsStore } from '@huaweicloud/aishell-dsh-credentials-store'
 import { CredentialClient, type HostCredentials } from './client.ts'
 import { syncTools, type ToolDisposers } from './tools.ts'
+import { createPermissionRoutes, PERMISSION_PATH } from './permission-route.ts'
+import { readPermissionMode, type PermissionModeState } from './permission.ts'
 
 /** Plugin config. */
 export interface Config {
@@ -79,7 +83,9 @@ const DEFAULT_TOOL_CALL_TIMEOUT_MS = 60_000
 export const name = 'aishell-ops-deploy'
 // inject ['tools']: syncTools registers definitions on the tool registry, so
 // it must be provided before this plugin activates.
-export const inject = ['tools']
+// inject ['connection']: the permission route registers on the host's
+// authenticated fetch registry.
+export const inject = ['tools', 'connection']
 
 /**
  * Read the current credentials from the store.
@@ -147,4 +153,29 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     for (const dispose of disposers.values()) dispose()
     void connection.close()
   }, 'aishell-ops-deploy: MCP connection')
+
+  // Permission mode switch. The mode itself lives in the MCP server process
+  // (it is out-of-band state the model must not see or set); this route is the
+  // browser half's only way to read and change it. Registered unconditionally:
+  // an unconnected server answers with an error the UI can display, which is
+  // more useful than a chip that silently does nothing.
+  const routes = createPermissionRoutes({ client: () => connection.client })
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: PERMISSION_PATH,
+    methods: ['GET', 'POST'],
+    requestBody: 'buffered',
+    fetch: (request: Request): Promise<Response> => (
+      request.method === 'GET' ? routes.get() : routes.set(request)
+    ),
+  }), 'aishell-ops-deploy: permission route')
+
+  // Report the mode the server started in. It is `read_only` unless the
+  // operator set HW_DEFAULT_PERMISSION on this process, and that env var is
+  // deliberately not passed to the child — see the config note above.
+  try {
+    const state: PermissionModeState = await readPermissionMode(connection.client)
+    logger.info(`permission mode: ${state.mode} (default ${state.default})`)
+  } catch (error) {
+    logger.warn(`could not read the initial permission mode: ${String(error)}`)
+  }
 }

@@ -108,8 +108,13 @@ export function apply(ctx: ClientContext): void {
       id: 'aishell',
       order: 50,
       label: () => 'AI Shell',
+      // The section formats every string through the `aishell` dictionary.
+      // Declaring the namespace here is what hands it the `t` seat — without
+      // it the component falls back to whatever strings its JSX carries.
+      locale: NS,
       inject: (): AishellCredentialsInjected => ({
         hooks: { credentials: status },
+        t,
         save: (accessKeyId, secretAccessKey, securityToken) => postJson(
           CREDENTIALS_ROUTE,
           {

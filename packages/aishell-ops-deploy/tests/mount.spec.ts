@@ -57,6 +57,22 @@ vi.mock('../src/tools.ts', () => ({
   },
 }))
 
+/** Routes registered on the stubbed connection service, by path. */
+const registeredRoutes = new Map<string, { methods: readonly string[] }>()
+/** Mode the stubbed server reports for the initial read. */
+let serverMode = 'read_only'
+
+vi.mock('../src/permission.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/permission.ts')>()
+  return {
+    ...actual,
+    readPermissionMode: async () => ({ mode: serverMode, default: serverMode, writable: serverMode === 'read_write' }),
+    writePermissionMode: async (_client: unknown, mode: string) => ({
+      mode, previous: serverMode, changed: mode !== serverMode,
+    }),
+  }
+})
+
 const { apply } = await import('../src/index.ts')
 
 /** Minimal Context exposing only what apply() touches. */
@@ -66,6 +82,14 @@ function makeCtx(): { ctx: never, logger: { info: ReturnType<typeof vi.fn>, warn
     logger: () => logger,
     effect: (fn: () => (() => void)) => { fn() },
     tools: { register: () => () => {} },
+    connection: {
+      fetch: {
+        register: (route: { path: string, methods: readonly string[] }) => {
+          registeredRoutes.set(route.path, route)
+          return () => { registeredRoutes.delete(route.path) }
+        },
+      },
+    },
   }
   return { ctx: ctx as never, logger }
 }
@@ -81,6 +105,8 @@ beforeEach(() => {
   syncOptions = undefined
   registeredNames = []
   connected = false
+  registeredRoutes.clear()
+  serverMode = 'read_only'
 })
 
 describe('ops-deploy — mount', () => {
@@ -195,5 +221,36 @@ describe('ops-deploy — mount', () => {
 
     // The count is reported, which is the observable effect of registration.
     expect(registeredNames).toHaveLength(1)
+  })
+
+  it('registers the permission route with GET and POST on one path', async () => {
+    const { ctx } = makeCtx()
+
+    await apply(ctx, {})
+
+    const route = registeredRoutes.get('/api/aishell/permission')
+    expect(route).toBeDefined()
+    // One registration per path: the registry keys on path and holds a method
+    // set, so two registrations on the same path would collide.
+    expect(route?.methods).toEqual(['GET', 'POST'])
+  })
+
+  it('reports the permission mode the server started in', async () => {
+    serverMode = 'read_only'
+    const { ctx, logger } = makeCtx()
+
+    await apply(ctx, {})
+
+    expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('permission mode: read_only'))
+  })
+
+  it('still activates when the initial mode read fails', async () => {
+    const { ctx, logger } = makeCtx()
+    const permission = await import('../src/permission.ts')
+    const spy = vi.spyOn(permission, 'readPermissionMode').mockRejectedValueOnce(new Error('no server'))
+
+    await expect(apply(ctx, {})).resolves.toBeUndefined()
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('could not read the initial permission mode'))
+    spy.mockRestore()
   })
 })
