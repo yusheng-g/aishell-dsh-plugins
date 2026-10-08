@@ -6,3 +6,4 @@ dist/
 .DSH_HOME/
 coverage/
 .coverage-times.json
+packed/
