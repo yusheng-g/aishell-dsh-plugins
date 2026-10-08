@@ -17,6 +17,12 @@ import styles from './brand.module.css'
 // for animations. dsh-web skins use the same CSS-patch approach.
 
 const HERO_PATCH_CSS = [
+  // Hero headline text follows the UI language: zh keeps the marketing
+  // tagline, other languages fall back to the English one. The CSS content
+  // cannot read the locale itself, so the text is driven by a variable that
+  // the :lang selector switches.
+  ':root { --aishell-hero-title: "Smart on Huawei Cloud. Smooth on Deployment."; }',
+  ':lang(zh), :lang(zh-CN), :lang(zh-Hans) { --aishell-hero-title: "智联华为云，部署零门槛"; }',
   '@keyframes aishell-title-float {',
   '  0%, 100% { transform: none; }',
   '  35% { transform: translateY(-2px); }',
@@ -43,7 +49,7 @@ const HERO_PATCH_CSS = [
   '  font-size: 0;',
   '}',
   '[class*="headline"] [class*="titleGroup"] > span:first-child::after {',
-  "  content: '智联华为云，部署零门槛';",
+  '  content: var(--aishell-hero-title);',
   '  display: inline-block;',
   '  vertical-align: middle;',
   '  white-space: nowrap;',
