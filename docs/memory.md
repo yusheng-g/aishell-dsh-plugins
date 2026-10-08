@@ -27,7 +27,7 @@
 6. [Cordis 插件骨架](#6-cordis-插件骨架)
 7. [Config / Volatile / Schema](#7-config--volatile--schema)
 8. [客户端插件与构建产物](#8-客户端插件与构建产物)
-9. [Slots 系统](#9-slots-系统)
+9. [Slots 系统](#9-slots-系统) —— 含 `priority` 语义（§9.2.1）与各槽位的渲染守卫（§9.4.1）
 10. [Locale 与类型化 `t`](#10-locale-与类型化-t)
 11. [类型声明合并清单](#11-类型声明合并清单)
 12. [凭据 seam（本次未采用，但要知道）](#12-凭据-seam本次未采用但要知道)
@@ -774,6 +774,47 @@ type SlotScope = 'root' | 'session-maybe' | 'session'
 - `root` → `[]`
 - 声明了 `store` 还会追加 `actions`
 
+### 9.2.1 ⚠️ `priority`：越低越优先（最容易出错的一处）
+
+**`single` 槽渲染优先级「最低」的那个注册，默认值是 0。**
+来源（`dsh-client-ui-slots/lib/index.js`）：排序是升序，`entries[0]` 即 winner；
+
+```js
+next.sort(spec.kind === 'list'
+  ? (a, b) => (a.options.priority ?? 0) - (b.options.priority ?? 0) || (a.options.order ?? 0) - (b.options.order ?? 0)
+  : (a, b) => (a.options.priority ?? 0) - (b.options.priority ?? 0))
+```
+
+配套约束：
+
+| 事实 | 后果 |
+|---|---|
+| `single` 槽是**升序取第一个** | 写入正值（如 `30`）**永远输给任何 ≤0 的注册者** |
+| 同优先级**不能有两个** `single` 注册 | 重复会抛 `single slot "..." already has a registration` |
+| 报错原文写着 `lowest renders` | 出错时按这句理解，别按直觉 |
+
+**失败形态很隐蔽**：占位被别人拿着时，`register()` **照常返回 disposer**，
+只是组件**永远不渲染**——因此它的 `inject` 工厂**永不执行**，注册期间没有任何异常。
+诊断信号就是这个不对称："注册成功" + "inject 从未触发" ⇒ 先查 priority。
+
+- 想抢过默认（0）或官方实现：用 **负数**（`aishell-brand` 用 `-1` 抢官方 brand）
+- 想排在别人后面：**不要靠 priority**，用 flex 的 `order`（见 §9.2.2）
+- `list` 槽才用 `id` + `order`；`single` 槽只认 `priority`（写 `id` 会 TS 报错）
+
+### 9.2.2 视觉顺序 ≠ 注册顺序
+
+槽位在容器里的**位置由父组件的 JSX 写死**，注册者改不了。
+要在兄弟元素之间换位，用 flex 的 `order`（组件自己的 style 就行，不用碰 DOM）：
+
+```tsx
+// hero 行里排在 agentPreset（order 默认 0）之后
+<div style={{ order: 1, flex: 'none' }}>...</div>
+```
+
+**别用 `marginLeft: 'auto'` 做这件事**：它会把剩余空间全部吸走，
+元素被顶到容器最边缘、与相邻元素之间出现一大段空白。
+除非要的就是"贴容器右端"，否则用 `order` + 容器自身的 `gap`。
+
 ### 9.3 已声明的槽位键（节选）
 
 **Conversation**（`dsh-client-ui-conversation/lib/types/client/contract/slots.d.ts`）：
@@ -825,6 +866,51 @@ type SlotScope = 'root' | 'session-maybe' | 'session'
 **hero 与 composer 的区别**：`conversation.composer.bar` 的 owner props 里有
 `variant: 'hero' | 'composer'` 与 `phase: 'settling' | 'hero' | 'active'`——
 需要在两种形态下都工作就挂 bar 级别的槽位。
+
+### 9.4.1 ⚠️ `scope` 不是渲染的全部条件——还有硬编码守卫
+
+`scope` 只说"需不需要会话"，**真正的渲染还受父组件 JSX 里的条件约束**。
+空白会话下这一整排都**不渲染**（`InputBar`）：
+
+```jsx
+{variant === "composer" && input !== void 0 && sessionId !== void 0
+   ? renderSlot("conversation.composer.dock", {}) : null}
+{sessionId === void 0 ? null : renderSlot("conversation.input.right", {})}
+{sessionId === void 0 ? null : renderSlot("conversation.input.model", {...})}
+```
+
+而 `variant` 由这里决定：`variant: hero ? "hero" : "composer"`。
+**所以 `composer.dock` 在空白会话下是 `variant === "hero"` 把它挡掉的**——
+即使那个容器本身是渲染的。
+
+**结论**：空白会话下可用的槽位只有 `conversation.hero.*`
+（`brand.mark` / `workspace` / `agentPreset`，**全是 `single`**），
+`conversation.header`（`session-maybe`），以及 `conversation.composer.bar`（`session-maybe`，但那是整个输入体，接管即替换）。
+
+**想要"输入框下方 + 空白会话可见"是做不到的**：那个位置是 `InputBar` 的
+`dock` div（`ContextMeter` 也住在里面），而它里面的槽全被 `sessionId` 守卫。
+只剩 DOM 注入一条路——见 §9.4.2 的代价。
+
+### 9.4.2 ⚠️ `heroWorkspaceRow` 的真实结构
+
+空白会话那一行（`workspace` + `Standard mode` 所在）是：
+
+```jsx
+heroWorkspaceRow = (
+  <div className="heroWorkspaceRow">        // display:flex; gap:2px; padding:0 16px 0 20px
+    <WorkspaceChip />                        // 硬编码组件，不占槽位
+    {renderSlot("conversation.hero.workspace", {...})}   // 空槽（0.2.0-rc.1 无人注册）
+    {renderSlot("conversation.hero.agentPreset", {})}    // "Standard mode"
+  </div>
+)
+```
+
+要点：
+
+- 那个 **`WorkspaceChip` 是硬编码的**，不是 `hero.workspace` 槽；槽是**选择菜单**的座位
+- `hero.workspace` 收的是 **workspace picker 的 props**（`open`/`anchorRef`/`selectedId`/`onPick`/`onClose`），
+  占用它就得忽略这些 props（我们不需要它们）
+- **这一行没有"最右边"的空位**——最后一个位置被 `agentPreset` 占着
 
 ### 9.5 组件 props 的拼装
 
@@ -1050,6 +1136,38 @@ warning: N entry did not activate
 - 符号链接安装 + `patchReload: live` 时，改源码后宿主半会热重载
 - 客户端半需要**浏览器刷新**
 - 检查 `lib/` 产物是否真的更新了（`grep` 关键字符串），不要假设构建成功就等于产物变了
+
+`plugin-spec`：DSH 实际加载的是**构建产物**（`lib/client.js`），不是 `src/`。
+profile 里的 `node_modules/@huaweicloud/*` 是符号链接指向工作区，所以构建后
+**文件是新的、但浏览器里跑的还是旧代码**——除非强刷。
+判断方法：F12 → Network → 搜 `client.js` → Response 里 grep 你要的字符串。
+
+### 13.6 注册成功但组件不渲染——按这个顺序查
+
+这个症状**没有任何异常**，只表现为"元素不出现"。按代价从低到高：
+
+1. **浏览器加载的是旧 bundle** → 强刷（Ctrl+Shift+R）；§13.5 的 grep 法确认
+2. **`priority` 写成了正数**（§9.2.1）——最容易被忽略的一条。
+   决定性信号：在 `inject` 工厂里放一个 `console.info`，
+   **回调不触发**就说明占位不是我们（注册本身是成功的）
+3. **父组件的守卫**（§9.4.1）——`variant` / `sessionId` / `input` 之类
+4. 真到这一步再怀疑组件自身（宽度 0、被 `overflow` 裁掉等）
+
+**探针放 `inject` 工厂里比放组件里更有信息量**：`register()` 返回 disposer 只说明
+"注册被接受"，而 `inject` 工厂只在**框架真的渲染这个槽位**时才调用。
+两者分开看，就能把"没注册上"和"注册了但没被选中"区分开。
+
+### 13.7 读框架代码时别跳过条件行
+
+本次两次判断错误的共同形态：**读了函数体，跳过了决定它的那一行**。
+
+- 看到 `{activity ? null : <ContextMeter />}` 就断定"那个位置有东西"，
+  漏了 `ContextMeter` 内部的 `if (context === null) return null`
+- 看到 `priority` 字段存在就按直觉用正值，漏了 `lowest renders` 那句提示
+
+**做法**：结论要落到"哪一行决定了它"，而且要能把那行贴出来。
+从结构相似推断（"X 和 Y 结构一样，所以行为一样"）在这套框架里不可靠——
+`single`/`list` 的 priority 语义就是相反的。
 
 ---
 
@@ -1295,7 +1413,9 @@ secret-tool lookup service aishell-dsh username HW_ACCESS_KEY
 | 加一个设置页 | `ctx.slots.register({name:'settings.section',...})` + `ctx.configForms.get(ns)` 读写 |
 | 加一个状态/操作端点 | `ctx.connection.fetch.register`（§4.1） |
 | 在输入框下方加东西 | `conversation.composer.dock`（**仅 session**） |
-| 首页也显示 | `conversation.hero.*`（root scope） |
+| 首页也显示 | `conversation.hero.*`（root scope）—— 但**全是 `single`**，见 §9.4.1 |
+| 抢过官方/默认的同名槽位 | `priority: -1`（**越低越优先**，默认 0）—— §9.2.1 |
+| 在同一行里换视觉位置 | 组件自己的 `order`（**不要** `marginLeft:'auto'`）—— §9.2.2 |
 | 加双语文本 | `ctx.locale.register` + `LocaleNamespaceMap` 合并 |
 | 存密钥 | 自己的 keyring + fetch 路由（**不要**走 settings） |
 | 读宿主配置变化 | `ctx.on('loader/volatile-update', ...)` —— **只读，别回写** |
@@ -1303,6 +1423,8 @@ secret-tool lookup service aishell-dsh username HW_ACCESS_KEY
 | 给组件传业务对象 | `inject: () => ({ hooks: {...}, ... })` |
 | 加宿主依赖 | `export const inject = ['serviceName']` |
 | 加客户端包依赖 | package.json `dsh.client.inject`（**包名**） |
+| 打开设置面板 | 点 `[data-slot="sidebar.settings"] button[aria-haspopup="dialog"]`（无公开 API） |
+| 可点击元素 | 用真 `<button>`，别用 `<span role="button">`——原生自带键盘与焦点语义 |
 | **测试里要 keyring** | `__setKeyringModule({ Entry: MockEntry })`（**不是** `vi.mock`）—— §15 |
 | **测试里要凭据存储** | 直接注入 `new MemoryBackend()` —— §15.2 |
 
@@ -1312,12 +1434,14 @@ secret-tool lookup service aishell-dsh username HW_ACCESS_KEY
 |---|---|---|
 | `HMR transactions cannot be nested` | 在 `loader/volatile-update` 里回写 settings | 换通道；或挂 `settings/document-updated` |
 | `exact Fetch route "..." is already registered` | 同一 path 注册了两次 | 合并 methods 到一条注册 |
+| `single slot "..." already has a registration` | 同 priority 已有 `single` 占位 | 换一个 priority（**负值才抢得过**）—— §9.2.1 |
 | `Config field "..." is not volatile` | 写非 volatile 字段 | schema 加 `.volatile()` |
 | `No configurable plugin entry "..."` | ns 不对 | ns = Loader 行的 id |
 | `Configuration for "..." is overridden by a home patch` | 被更高优先级层覆盖 | 改 profile patch，别改别的层 |
 | `Property 'x' does not exist on type 'Context'` | 缺 type-only import | §11 的表 |
 | `1 entry did not activate` | `ctx.effect` 内抛错 | 看紧随其后的堆栈 |
 | 网关 `403 AK not in whitelist` | **凭据被测试写坏了**，或凭据本身错 | 查 keyring 实际值 —— §15.1 |
+| 组件不渲染、且**无任何报错** | 多半是 `priority` 正值或 bundle 未刷新 | §13.6 的四步 |
 
 ### 16.3 别做的事
 
@@ -1332,6 +1456,10 @@ secret-tool lookup service aishell-dsh username HW_ACCESS_KEY
 - ❌ 把会话 token / keyring secret 打进工具输出
 - ❌ **用 `vi.mock` 去 mock `createRequire` 加载的模块**（静默失效，会写坏真实环境）—— §15
 - ❌ **改完测试不验证就认为没事**（必须用哨兵法）—— §15.5
+- ❌ **给 `single` 槽写正的 `priority`**（输给默认 0，且无报错）—— §9.2.1
+- ❌ **用 `marginLeft:'auto'` 调兄弟元素位置**（会顶到容器最边缘）—— §9.2.2
+- ❌ **从结构相似推断行为**（`single` 与 `list` 的 priority 语义相反）—— §13.7
+- ❌ **改了行为不改注释**（本次 hero chip 注释说"无 logo"，代码已有 logo）
 
 ---
 
@@ -1341,6 +1469,11 @@ secret-tool lookup service aishell-dsh username HW_ACCESS_KEY
 |---|---|
 | `packages/aishell-credentials/src/index.ts` | 宿主半：fetch 路由 + IAM 校验 + keyring 写入 |
 | `packages/aishell-credentials/src/client/index.ts` | 客户端半：槽位注册 + 路由调用 |
+| `packages/aishell-credentials/src/client/AishellAccountHint.tsx` | composer 行上的账号 + 模式 chip（会话存在时才渲染） |
+| `packages/aishell-credentials/src/client/AishellHeroChip.tsx` | 空白会话 hero 行上的同款 chip（`hero.workspace`） |
+| `packages/aishell-credentials/src/client/permission-mode.ts` | 模式读取/切换的共享 hook（两个 chip 共用） |
+| `packages/aishell-credentials/src/client/huawei-mark.ts` | 共享：logo 路径、品牌红、`CHIP_CLASS` 与 hover 样式注入 |
+| `packages/aishell-credentials/src/client/open-settings.ts` | 共享：打开设置面板（点 sidebar 触发器） |
 | `packages/aishell-credentials/src/client/locales.ts` | 字典 + `LocaleNamespaceMap` 合并 |
 | `packages/aishell-credentials/tests/routes.spec.ts` | 路由行为契约测试（含安全断言） |
 | `packages/credentials-store/src/signer.ts` | SDK-HMAC-SHA256 签名 |
