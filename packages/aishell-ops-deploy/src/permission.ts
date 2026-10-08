@@ -20,6 +20,7 @@
  */
 
 import type { Client } from '@modelcontextprotocol/client'
+import type { StandardSchema } from './standard-schema.ts'
 
 /** The two modes, spelled as the server spells them on the wire. */
 export const PERMISSION_MODES = ['read_only', 'read_write'] as const
@@ -45,22 +46,6 @@ export interface PermissionModeChange {
   readonly previous: PermissionMode
   /** Whether the mode actually changed. */
   readonly changed: boolean
-}
-
-/** One issue from a Standard Schema validation. */
-interface StandardIssue {
-  readonly message: string
-}
-
-/** The subset of the Standard Schema interface the SDK consumes. */
-interface StandardSchema<Output> {
-  readonly '~standard': {
-    readonly version: 1
-    readonly vendor: string
-    readonly validate: (value: unknown) =>
-      | { readonly value: Output }
-      | { readonly issues: readonly StandardIssue[] }
-  }
 }
 
 /** MCP request method that reads the current mode. */

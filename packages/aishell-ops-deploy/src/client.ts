@@ -35,6 +35,11 @@
  *      plus the server's opaque `requestState`.
  *   3. Return the final result. The caller sees one ordinary tool result.
  *
+ * When the store is empty there is nothing to answer with. That case returns
+ * an `isError` result naming the remedy — see the note at the return site for
+ * why handing the `input_required` back instead is a silent stall rather than
+ * a message.
+ *
  * The store is read at retry time, so a credential changed in the UI takes
  * effect on the next call with no restart anywhere.
  *
@@ -72,6 +77,27 @@ export interface CredentialClientOptions {
   readonly env: Record<string, string>
   /** Reads current credentials, or `undefined` when none are stored. */
   readonly readCredentials: () => HostCredentials | undefined
+  /**
+   * Ask the user for credentials when the store has none, and resolve with what
+   * they supplied — or `undefined` if they did not supply any (declined, or the
+   * request was aborted).
+   *
+   * `signal` is the tool call's own cancellation signal, so the prompt goes
+   * away when the call does. There is deliberately no timeout here: the user
+   * may be fetching a key from the console, and a form that vanishes mid-typing
+   * is worse than a call that waits. Ending the turn is the way out, and the
+   * signal carries that.
+   *
+   * `sessionId` names the conversation the form renders in; `undefined` when
+   * the call has no session, in which case no form can be shown.
+   *
+   * Omitted when no prompt can be shown; the caller then reports the failure
+   * straight away rather than stalling.
+   */
+  readonly requestCredentials?: (
+    signal: AbortSignal | undefined,
+    sessionId: string | undefined,
+  ) => Promise<HostCredentials | undefined>
 }
 
 /**
@@ -100,10 +126,16 @@ interface InputRequestEntry {
  * @param target - the live client to delegate to.
  * @param readCredentials - invoked per retry, so a rotation applies at once.
  * @returns a client-shaped object whose `callTool` fulfils `input_required`.
+ *
+ * Exported for the test that pins the empty-store branch: that branch used to
+ * return a bare `input_required`, which reaches the model as a successful
+ * empty result and makes it retry `auth` forever. It is a one-line behaviour
+ * with a silent failure mode, so it needs a test aimed at it directly.
  */
-function withCredentialFulfilment(
+export function withCredentialFulfilment(
   target: Client,
   readCredentials: () => HostCredentials | undefined,
+  requestCredentials?: CredentialClientOptions['requestCredentials'],
 ): Client {
   return new Proxy(target, {
     get(inner, property, receiver): unknown {
@@ -127,13 +159,22 @@ function withCredentialFulfilment(
 
         if (!isInputRequiredResult(first)) return first as CallToolResult
 
-        const credentials = readCredentials()
         const requests = (first.inputRequests ?? {}) as Record<string, InputRequestEntry>
-        const inputResponses: Record<string, unknown> = {}
-        if (credentials !== undefined) {
+
+        /**
+         * Fill every elicitation request from `credentials`, or return `{}` when
+         * there are none to fill.
+         *
+         * Factored out because the store is consulted twice: once now, and once
+         * after asking the user — their answer is written to the store, not
+         * returned to this function, so the second read is what carries it.
+         */
+        const fillFrom = (credentials: HostCredentials | undefined): Record<string, unknown> => {
+          const filled: Record<string, unknown> = {}
+          if (credentials === undefined) return filled
           for (const [key, entry] of Object.entries(requests)) {
             if (entry?.method !== 'elicitation/create') continue
-            inputResponses[key] = {
+            filled[key] = {
               action: 'accept',
               content: {
                 ak: credentials.ak,
@@ -143,13 +184,44 @@ function withCredentialFulfilment(
               },
             }
           }
+          return filled
         }
 
-        // Nothing to answer with: hand the request back rather than guessing.
-        // The tool layer turns this into a readable "credentials not
-        // configured" instead of a protocol error.
+        let inputResponses = fillFrom(readCredentials())
+
+        // Nothing stored. If a prompt can be shown, ask; the answer is saved to
+        // the credential store, so re-reading is what picks it up. Otherwise
+        // fall through to the error below.
+        if (Object.keys(inputResponses).length === 0 && requestCredentials !== undefined) {
+          const supplied = await requestCredentials(
+            options.signal as AbortSignal | undefined,
+            options.credentialSessionId as string | undefined,
+          )
+          if (supplied !== undefined) inputResponses = fillFrom(supplied)
+        }
+
+        // Still nothing. Reporting that as a failure is the only honest option,
+        // and the alternative is a silent stall.
+        //
+        // Handing the bare `input_required` back (what this did before) does
+        // not reach the model as an error: the tool layer validates it as a
+        // success-shaped CallToolResult and projects its absent `content` to an
+        // empty text — so `auth` looks like it succeeded, the next call fails
+        // with "not authenticated", and the model retries `auth` forever. The
+        // comment that used to sit here claimed the tool layer would turn it
+        // into a readable message; it does not.
+        //
+        // `isError: true` is what actually carries a message to the model.
         if (Object.keys(inputResponses).length === 0) {
-          return first as unknown as CallToolResult
+          return {
+            content: [{
+              type: 'text',
+              text:
+                '华为云凭据未配置，无法完成认证：MCP 服务器要求填写 AK/SK，但本机凭据存储为空，' +
+                '且未收到填写的凭据。请在 Settings → AI Shell 中填写华为云 Access Key / Secret Key 后重试。',
+            }],
+            isError: true,
+          } as CallToolResult
         }
 
         return await target.callTool(
@@ -191,7 +263,11 @@ export class CredentialClient {
         inputRequired: { autoFulfill: false },
       },
     )
-    this.client = withCredentialFulfilment(this.inner, options.readCredentials)
+    this.client = withCredentialFulfilment(
+      this.inner,
+      options.readCredentials,
+      options.requestCredentials,
+    )
     this.transport = new StdioClientTransport({
       command: options.command,
       args: [...options.args],

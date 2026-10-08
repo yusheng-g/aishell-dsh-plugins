@@ -1,0 +1,147 @@
+/**
+ * The credential-fulfilment proxy — what `auth` returns and why.
+ *
+ * This is the layer that had a silent-stall bug: when the credential store was
+ * empty, `callTool` handed the server's `input_required` result straight back.
+ * The tool layer does not treat that as an error — it validates it as a
+ * success-shaped result, projects its absent `content` to an empty text, and
+ * the model concludes `auth` succeeded. The next call then fails with "not
+ * authenticated", the model retries `auth`, and the loop never ends.
+ *
+ * Nothing caught it because the branch had no test and its comment asserted
+ * the opposite of what the tool layer does. These cases aim straight at it.
+ */
+
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+
+/** What the stubbed inner client returns from `callTool`, per call index. */
+let replies: unknown[] = []
+/** Requests the stub received. */
+let calls: Array<Record<string, unknown>> = []
+
+vi.mock('@modelcontextprotocol/client', async () => {
+  const actual = await vi.importActual<typeof import('@modelcontextprotocol/client')>(
+    '@modelcontextprotocol/client',
+  )
+  return {
+    ...actual,
+    // The proxy builds a Client only in the constructor; the tests call the
+    // proxy factory directly, so nothing here needs to be real.
+    Client: class {},
+  }
+})
+
+const { withCredentialFulfilment } = await import('../src/client.ts')
+
+/** An inner client whose `callTool` replays `replies` in order. */
+function stubInner(): { callTool: (p: unknown, o?: unknown) => Promise<unknown> } {
+  return {
+    callTool: async (params: unknown, options: unknown) => {
+      calls.push({ params, options })
+      return replies.shift()
+    },
+  }
+}
+
+/** The `input_required` shape the server returns when it needs credentials. */
+function elicitationRequest(): unknown {
+  return {
+    resultType: 'input_required',
+    inputRequests: {
+      credentials: { method: 'elicitation/create', params: { message: 'need creds' } },
+    },
+    _meta: {},
+  }
+}
+
+beforeEach(() => {
+  replies = []
+  calls = []
+})
+
+describe('withCredentialFulfilment — store empty', () => {
+  it('returns an error result, never a bare input_required', async () => {
+    // THE regression. A bare input_required projects to an empty success.
+    replies = [elicitationRequest()]
+    const proxy = withCredentialFulfilment(stubInner() as never, () => undefined)
+
+    const result = await proxy.callTool({ name: 'auth', arguments: {} })
+
+    expect(result).toMatchObject({ isError: true })
+    expect(result).not.toHaveProperty('resultType')
+    expect(result).not.toHaveProperty('inputRequests')
+  })
+
+  it('names the remedy in the text the model will read', async () => {
+    replies = [elicitationRequest()]
+    const proxy = withCredentialFulfilment(stubInner() as never, () => undefined)
+
+    const result = await proxy.callTool({ name: 'auth', arguments: {} })
+    const text = (result.content as Array<{ text: string }>)[0].text
+
+    // The model acts on this text, so it has to say what to do — not merely
+    // that something went wrong.
+    expect(text).toContain('凭据未配置')
+    expect(text).toContain('AI Shell')
+  })
+
+  it('does not retry the server once it knows it has nothing to answer with', async () => {
+    replies = [elicitationRequest(), { content: [], isError: false }]
+    const proxy = withCredentialFulfilment(stubInner() as never, () => undefined)
+
+    await proxy.callTool({ name: 'auth', arguments: {} })
+
+    // One call: the first attempt. A second would mean the proxy tried to
+    // retry with empty responses, which the server rejects.
+    expect(calls).toHaveLength(1)
+  })
+})
+
+describe('withCredentialFulfilment — store populated', () => {
+  it('answers the elicitation and retries once', async () => {
+    replies = [elicitationRequest(), { content: [{ type: 'text', text: 'ok' }] }]
+    const proxy = withCredentialFulfilment(stubInner() as never, () => ({
+      ak: 'AK',
+      sk: 'SK',
+      region: 'cn-north-4',
+    }))
+
+    const result = await proxy.callTool({ name: 'auth', arguments: {} })
+
+    expect(calls).toHaveLength(2)
+    const retry = calls[1].params as { inputResponses?: Record<string, unknown> }
+    expect(retry.inputResponses).toMatchObject({
+      credentials: {
+        action: 'accept',
+        content: { ak: 'AK', sk: 'SK', region: 'cn-north-4', security_token: '' },
+      },
+    })
+    expect(result).toMatchObject({ content: [{ type: 'text', text: 'ok' }] })
+    expect((result as { isError?: boolean }).isError).not.toBe(true)
+  })
+
+  it('carries a SecurityToken when one is stored', async () => {
+    replies = [elicitationRequest(), { content: [{ type: 'text', text: 'ok' }] }]
+    const proxy = withCredentialFulfilment(stubInner() as never, () => ({
+      ak: 'AK',
+      sk: 'SK',
+      region: 'cn-north-4',
+      securityToken: 'STS',
+    }))
+
+    await proxy.callTool({ name: 'auth', arguments: {} })
+
+    const retry = calls[1].params as { inputResponses?: Record<string, { content: unknown }> }
+    expect(retry.inputResponses?.credentials.content).toMatchObject({ security_token: 'STS' })
+  })
+
+  it('passes an ordinary result through untouched', async () => {
+    replies = [{ content: [{ type: 'text', text: 'plain' }] }]
+    const proxy = withCredentialFulfilment(stubInner() as never, () => undefined)
+
+    const result = await proxy.callTool({ name: 'openapi_request', arguments: {} })
+
+    expect(calls).toHaveLength(1)
+    expect(result).toMatchObject({ content: [{ type: 'text', text: 'plain' }] })
+  })
+})

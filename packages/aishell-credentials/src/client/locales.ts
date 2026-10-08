@@ -31,6 +31,14 @@ export const zh = {
   'section.credentials.saving': '保存中…',
   'section.credentials.clear': '清除',
 
+  // Credential form — shown when the MCP server asks for credentials and none
+  // are stored. Same fields and same guidance as the settings section; only the
+  // title differs, because the context does (a tool call is blocked on this).
+  'form.title': '需要华为云凭据',
+  'form.submit': '提交',
+  'form.dismiss': '取消',
+  'form.failed': '保存凭据失败',
+
   // Field labels: the credential terms stay in English (AK/SK/Token are the
   // vocabulary users see in the Huawei Cloud console); only the parenthetical
   // qualifiers are localized.
@@ -69,6 +77,12 @@ export const en = {
   'section.credentials.save': 'Save',
   'section.credentials.saving': 'Saving…',
   'section.credentials.clear': 'Clear',
+
+  // Credential form — see the Chinese dictionary.
+  'form.title': 'Huawei Cloud credentials required',
+  'form.submit': 'Submit',
+  'form.dismiss': 'Cancel',
+  'form.failed': 'Could not save credentials',
 
   // Field labels.
   'section.field.accessKey': 'Access Key',

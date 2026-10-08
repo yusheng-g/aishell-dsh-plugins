@@ -24,10 +24,16 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 // Type-only: pulls the Conversation slot contracts ('conversation.composer.dock').
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+// Type-only: pulls the ctx.uiSession merge (the pending-interaction registry the
+// composer chain selects from) and its SessionPendingInteractionMap.
+import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import { AishellCredentialsSection } from './AishellCredentialsSection.tsx'
 import type { AishellCredentialsInjected, CredentialStatus, SaveVerdict } from './AishellCredentialsSection.tsx'
 import { AishellAccountHint, type AishellAccountHintInjected } from './AishellAccountHint.tsx'
 import { AishellHeroChip, type AishellHeroChipInjected } from './AishellHeroChip.tsx'
+import { CredentialRequestForm, type CredentialRequestFormInjected } from './CredentialRequestForm.tsx'
+import { DISMISS_ROUTE, isCredentialForm } from './CredentialFormInteraction.ts'
+import { createCredentialFormVisibility } from './credential-form-visibility.ts'
 import { NS, zh, en } from './locales.ts'
 
 /** Non-secret status fields of the Host entry this page reads. */
@@ -35,6 +41,8 @@ interface AishellSettings {
   readonly credentialsStored?: boolean
   readonly accessKeyIdHint?: string
   readonly lastError?: string
+  /** Session waiting for credentials, or `''` when none is. See the Host half. */
+  readonly credentialRequestSession?: string
 }
 
 /** Host entry id (= settings namespace) this page reads status from. */
@@ -49,6 +57,20 @@ const AISHELL_CREDENTIALS_NS = 'aishell-client-credentials'
 const CREDENTIALS_ROUTE = 'api/aishell/credentials'
 /** Clear route; the Host's fetch registry has no DELETE, so clearing is a POST. */
 const CLEAR_ROUTE = 'api/aishell/credentials/clear'
+/**
+ * The MCP server's own credential store, cleared through the ops-deploy
+ * plugin's route.
+ *
+ * Clearing is a two-store operation: this plugin's store (CLEAR_ROUTE) and the
+ * MCP server's, which keeps its own copy scoped to this client. Only the first
+ * existed until the scope work made the second reachable, and the half-cleared
+ * state it left — Settings showing "no credentials" while cloud calls still
+ * worked — is the bug this fixes.
+ *
+ * An absolute host route owned by another package, reached the same way the
+ * permission-mode route already is: by URL, not by import.
+ */
+const SERVER_CREDENTIALS_ROUTE = 'api/aishell/credentials/reset'
 
 /**
  * POST one JSON body to a Host credential route and read back its verdict.
@@ -70,8 +92,48 @@ async function postJson(route: string, body?: unknown): Promise<SaveVerdict> {
   }
 }
 
+/**
+ * Clear both credential stores, reporting the first failure.
+ *
+ * The order matters: this plugin's store goes first, because it is the one
+ * whose absence *stops* the chat from authenticating. A failure there leaves
+ * both stores intact (nothing cleared, nothing to misreport). A failure on the
+ * second leaves a state the user can still act on — no credentials in Settings,
+ * a server copy that a second attempt or a server restart will clear — which is
+ * why the message names which half failed rather than saying "clear failed".
+ *
+ * The second store is best-effort by design: if the MCP server is unreachable
+ * or older than `credential/reset`, the local clear has already succeeded and
+ * saying so is more accurate than reporting the whole action as failed.
+ */
+async function clearBothStores(): Promise<SaveVerdict> {
+  const local = await postJson(CLEAR_ROUTE)
+  if (!local.ok) return local
+
+  try {
+    const response = await fetch(SERVER_CREDENTIALS_ROUTE, { method: 'POST' })
+    if (!response.ok) {
+      const body = await response.json() as { error?: unknown }
+      return {
+        ok: false,
+        error: typeof body.error === 'string'
+          ? body.error
+          : `本机凭据已清除，但服务端凭据未清除（HTTP ${response.status}）`,
+      }
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      error:
+        '本机凭据已清除，但无法连接 MCP 服务器清除服务端凭据：' +
+        (error instanceof Error ? error.message : String(error)),
+    }
+  }
+  return { ok: true }
+}
+
 /** Required services. */
-export const inject = ['slots', 'locale', 'configForms']
+export const inject = ['slots', 'locale', 'configForms', 'uiSession']
 
 export function apply(ctx: ClientContext): void {
   // Register the `aishell` locale namespace so the dock chip gets a typed `t`.
@@ -124,7 +186,7 @@ export function apply(ctx: ClientContext): void {
             ...(securityToken === undefined ? {} : { securityToken }),
           },
         ),
-        clear: () => postJson(CLEAR_ROUTE),
+        clear: () => clearBothStores(),
       }),
     }, AishellCredentialsSection))), 'aishell-credentials: settings section')
 
@@ -162,4 +224,51 @@ export function apply(ctx: ClientContext): void {
     }, AishellHeroChip)
     return dispose
   }), 'aishell-credentials: hero account chip')
+
+  // The credential form, shown while an MCP tool call is blocked on credentials.
+  //
+  // A `chain` slot: `select` is a pure function, and the first entry to return
+  // non-null becomes the composer. Returning the pending interaction only when
+  // one is up is what makes this a takeover rather than an always-on panel —
+  // the ordinary composer renders the rest of the time. This is the same
+  // mechanism the approval panel and the question composer use.
+  ctx.effect(() => ctx.slots.inject('conversation.composer', () => ctx.slots.register({
+    name: 'conversation.composer',
+    select: ({ pendingInteraction }) =>
+      isCredentialForm(pendingInteraction) ? pendingInteraction : null,
+    locale: NS,
+    inject: (): CredentialRequestFormInjected => ({
+      save: (accessKeyId, secretAccessKey, securityToken) => postJson(
+        CREDENTIALS_ROUTE,
+        {
+          accessKeyId,
+          secretAccessKey,
+          ...(securityToken === undefined ? {} : { securityToken }),
+        },
+      ),
+      // Settling without credentials: tell the Host, which clears the pending
+      // flag and fails the blocked call with a readable message. Ending it here
+      // would leave the tool call waiting for an answer that will never come.
+      dismiss: () => { void fetch(DISMISS_ROUTE, { method: 'POST' }) },
+    }),
+  }, CredentialRequestForm)), 'aishell-credentials: credential form')
+
+  // Publish (and withdraw) the pending interaction the chain selects on.
+  //
+  // The Host pushes the waiting session id through the settings document — the
+  // push channel this package already has — and this turns it into the
+  // interaction the composer renders from. The decision itself lives in
+  // `CredentialFormVisibility`, which is unit-tested: a missed withdrawal
+  // leaves the form on screen with nothing throwing.
+  const publishCredentialForm = ctx.uiSession.registerPendingInteraction(() => 0)
+  const visibility = createCredentialFormVisibility(
+    (interaction) => publishCredentialForm(interaction, () => Promise.resolve()),
+  )
+
+  const syncCredentialForm = (): void => {
+    visibility.sync(form.getSnapshot().value?.credentialRequestSession ?? '')
+  }
+  ctx.effect(() => form.subscribe(syncCredentialForm), 'aishell-credentials: credential form visibility')
+  syncCredentialForm()
+  ctx.effect(() => () => { visibility.dispose() }, 'aishell-credentials: credential form teardown')
 }

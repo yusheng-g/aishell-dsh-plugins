@@ -5,11 +5,13 @@
  * do:
  *
  *   1. No credential ever reaches the child's environment. Children get the
- *      region and nothing else; AK/SK are elicited at call time. The earlier
- *      design passed them as env, which could only be refreshed by killing and
- *      re-spawning the server.
+ *      region and the credential scope, nothing else; AK/SK are elicited at
+ *      call time. The earlier design passed them as env, which could only be
+ *      refreshed by killing and re-spawning the server.
  *   2. Credentials are read per elicitation, not once at startup — that is what
  *      makes a change in the UI apply to the next tool call.
+ *   3. The scope is validated here as well as in the server, so a bad value is
+ *      a named plugin error rather than a soft connection failure.
  *
  * The MCP client and tool bridge are stubbed: what is under test is how
  * ops-deploy wires them, not what they do internally.
@@ -133,7 +135,42 @@ describe('ops-deploy — mount', () => {
     expect(env).not.toHaveProperty('HW_ACCESS_KEY')
     expect(env).not.toHaveProperty('HW_SECRET_KEY')
     expect(env).not.toHaveProperty('HW_SECURITY_TOKEN')
-    expect(Object.keys(env)).toEqual(['HW_REGION_NAME'])
+    // The scope is a name, not a secret, so it rides the env alongside the
+    // region — those two are the whole environment.
+    expect(Object.keys(env).sort()).toEqual([
+      'HUAWEICLOUD_OPS_DEPLOY_CREDENTIAL_SCOPE',
+      'HW_REGION_NAME',
+    ])
+  })
+
+  it('claims its own credential scope by default', async () => {
+    // DSH's stored credentials stay separate from every other client of this
+    // server on the machine, so clearing them here cannot leave another
+    // client's copy answering DSH's calls.
+    const { ctx } = makeCtx()
+
+    await apply(ctx, {})
+
+    expect(envOf().HUAWEICLOUD_OPS_DEPLOY_CREDENTIAL_SCOPE).toBe('aishell-dsh')
+  })
+
+  it('honours a configured credential scope and normalizes it', async () => {
+    const { ctx } = makeCtx()
+
+    await apply(ctx, { credentialScope: '  My-Client  ' })
+
+    expect(envOf().HUAWEICLOUD_OPS_DEPLOY_CREDENTIAL_SCOPE).toBe('my-client')
+  })
+
+  it('refuses a credential scope the server would reject, before spawning', async () => {
+    // The server also rejects this, but it does so by exiting — and connect()
+    // is allowed to fail softly, so the operator would see a connection
+    // warning instead of the real cause. Failing here names the value.
+    for (const bad of ['../escape', 'a/b', 'a.b', '-lead', '', 'x'.repeat(65)]) {
+      const { ctx } = makeCtx()
+      await expect(apply(ctx, { credentialScope: bad })).rejects.toThrow(/credentialScope/)
+    }
+    expect(clientOptions).toBeUndefined()
   })
 
   it('honours a configured region and region reaches the child', async () => {

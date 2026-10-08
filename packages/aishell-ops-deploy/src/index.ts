@@ -41,6 +41,8 @@ import { createCredentialsStore } from '@huaweicloud/aishell-dsh-credentials-sto
 import { CredentialClient, type HostCredentials } from './client.ts'
 import { syncTools, type ToolDisposers } from './tools.ts'
 import { createPermissionRoutes, PERMISSION_PATH } from './permission-route.ts'
+import { CREDENTIAL_RESET_PATH, resetStoredCredentials } from './credential-route.ts'
+import { createCredentialPrompter } from './credential-prompt.ts'
 import { readPermissionMode, type PermissionModeState } from './permission.ts'
 
 /** Plugin config. */
@@ -53,6 +55,13 @@ export interface Config {
   readonly keyringService?: string
   /** Region passed to the server; defaults to `'cn-north-4'`. */
   readonly defaultRegion?: string
+  /**
+   * Credential scope this plugin claims on the MCP server; defaults to
+   * `'aishell-dsh'`. Separates DSH's stored credentials from every other
+   * client of the same server on this machine. Must match the server's scope
+   * grammar (1-64 chars of [a-z0-9_-], starting with a letter or digit).
+   */
+  readonly credentialScope?: string
   /** Per-call timeout in milliseconds for MCP tools. */
   readonly toolCallTimeoutMs?: number
 }
@@ -75,6 +84,20 @@ const TOKEN_ACCOUNT = 'HW_SECURITY_TOKEN'
 
 /** Region env var read by the huaweicloud-ops-deploy MCP server. */
 const REGION_ENV = 'HW_REGION_NAME'
+/**
+ * Credential-scope env var read by the MCP server. Not a DSH-wide name: this
+ * is one server's own knob, and the server namespaces it to stay clear of
+ * other servers' variables in a shared client config.
+ *
+ * The server validates this and refuses to start on a bad value, so
+ * {@link resolveCredentialScope} mirrors the rule here — see its doc for why
+ * duplicating the check is worthwhile.
+ */
+const CREDENTIAL_SCOPE_ENV = 'HUAWEICLOUD_OPS_DEPLOY_CREDENTIAL_SCOPE'
+/** Scope DSH claims by default: its own, so it never shares `default`. */
+const DEFAULT_CREDENTIAL_SCOPE = 'aishell-dsh'
+/** The server's accepted scope grammar; the server is the authority on this. */
+const SCOPE_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/
 /** Default Huawei Cloud region when the plugin config names none. */
 const DEFAULT_REGION = 'cn-north-4'
 /** Default per-call timeout for MCP tools. */
@@ -110,20 +133,65 @@ function readCredentials(store: CredentialsStore, region: string): HostCredentia
   }
 }
 
+/**
+ * Resolve and validate the credential scope this plugin hands the server.
+ *
+ * The server checks this value too and refuses to start on a bad one, so this
+ * is a deliberate second check rather than the only one. The reason is the
+ * failure mode, not correctness: `connect()` above is allowed to fail softly
+ * (a slow first `npx` download must not take down plugin activation), so a
+ * rejected scope would surface as one connection warning among many, with the
+ * real cause — a mistyped scope — left for the operator to guess. Failing
+ * here names the value and the rule at the point of configuration.
+ *
+ * The grammar mirrors `src/auth/scope.ts` in the server package. That file is
+ * the authority; if the two ever disagree, the server's answer is the one
+ * that decides, and this check is what needs updating.
+ *
+ * @param scope - configured scope, or `undefined` for the default.
+ * @returns the scope to pass to the server.
+ * @throws when the value does not match the server's grammar.
+ */
+function resolveCredentialScope(scope: string | undefined): string {
+  if (scope === undefined) return DEFAULT_CREDENTIAL_SCOPE
+  const normalized = scope.trim().toLowerCase()
+  if (!SCOPE_PATTERN.test(normalized)) {
+    throw new Error(
+      `aishell-ops-deploy: credentialScope ${JSON.stringify(scope)} is not valid — ` +
+        `expected 1-64 characters of [a-z0-9_-], starting with a letter or digit ` +
+        `(for example "${DEFAULT_CREDENTIAL_SCOPE}" or "claude-code").`,
+    )
+  }
+  return normalized
+}
+
 export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const store = createCredentialsStore(
     config.keyringService ? { service: config.keyringService } : {},
   )
   const region = config.defaultRegion ?? DEFAULT_REGION
+  // Validated before the spawn so a bad value is a plugin error, not a
+  // connection warning; see resolveCredentialScope.
+  const credentialScope = resolveCredentialScope(config.credentialScope)
   const logger = ctx.logger('aishell-ops-deploy')
+
+  // Asks the person for credentials when the store has none, by emitting
+  // `aishell/credential-request` for the credentials package's browser half to
+  // render. Owned here because this package owns the MCP connection — it is the
+  // only thing that knows the server wants credentials.
+  const prompts = createCredentialPrompter(ctx, region)
 
   const connection = new CredentialClient({
     command: config.command ?? 'npx',
     args: [...(config.args ?? ['-y', `${MCP_SERVER_PACKAGE}@${MCP_SERVER_TAG}`])],
-    // Region and process basics only — no credentials. They are elicited at
-    // call time; see the module doc.
-    env: { [REGION_ENV]: region },
+    // Region and the credential scope only — no credentials. They are
+    // elicited at call time; see the module doc. The scope keeps DSH's stored
+    // credentials separate from every other client of this server on this
+    // machine, so clearing them here cannot leave another client's copy
+    // serving DSH's requests (or the reverse).
+    env: { [REGION_ENV]: region, [CREDENTIAL_SCOPE_ENV]: credentialScope },
     readCredentials: () => readCredentials(store, region),
+    requestCredentials: prompts.request,
   })
 
   // The connector supervises its own reconnects; this simple form does not, so
@@ -168,6 +236,18 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       request.method === 'GET' ? routes.get() : routes.set(request)
     ),
   }), 'aishell-ops-deploy: permission route')
+
+  // Credential reset. The MCP server keeps its own store, scoped to this
+  // plugin; clearing credentials in Settings must reach it too, or a cleared
+  // client keeps working off the server's copy — the failure this route
+  // exists to fix. Same relay as the permission mode: out-of-band state in
+  // the server process, reached over this plugin's own MCP connection.
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: CREDENTIAL_RESET_PATH,
+    methods: ['POST'],
+    requestBody: 'buffered',
+    fetch: (): Promise<Response> => resetStoredCredentials({ client: () => connection.client }),
+  }), 'aishell-ops-deploy: credential reset route')
 
   // Report the mode the server started in. It is `read_only` unless the
   // operator set HW_DEFAULT_PERMISSION on this process, and that env var is

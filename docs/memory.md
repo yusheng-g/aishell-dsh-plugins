@@ -1169,6 +1169,61 @@ profile 里的 `node_modules/@huaweicloud/*` 是符号链接指向工作区，�
 从结构相似推断（"X 和 Y 结构一样，所以行为一样"）在这套框架里不可靠——
 `single`/`list` 的 priority 语义就是相反的。
 
+### 13.8 浏览器半边不能有 class 私有字段（`#x`）
+
+**症状**：`pnpm run build:bundle` 看起来像卡住（几分钟不返回），产物 `lib/client.js`
+消失，DSH 启动直接失败：
+
+```
+dsh: startup failed: 1 required plugin did not activate
+  client-modules: 1 client package failed to compose:
+    client bundles not found; run `pnpm run build` before launch
+      path: packages/aishell-credentials/lib/client.js
+```
+
+**根因**：tsdown 用 oxc 编译，**oxc 处理 class 私有字段时会 panic**：
+
+```
+thread 'tokio-runtime-worker' panicked at
+  oxc_transformer-0.67.0/src/es2022/class_properties/class_details.rs:138:9:
+  internal error: entered unreachable code
+```
+
+Rust 侧 panic 后进程不退出 → 表现为"卡住"；而 tsdown 构建前会 `Cleaning N files`，
+清理与写入之间被拉长，`lib/` 就处于**只剩宿主半边**的残缺状态。
+
+**注意**：ESM（`lib/index.js`）和 CJS（`lib/client.js`）是两条独立管线，
+**ESM 会成功、CJS 会崩**——所以 `lib/index.js` 是新的、`lib/client.js` 是旧的或不存在。
+只看"构建有没有报错"会漏掉，因为输出里 `[ESM] Build complete` 照常打印。
+
+**做法**：浏览器半边（`src/client/`）一律用**工厂闭包**，不用 class。
+本仓库既有风格本来就是这样（`createCredentialPrompter`、`createPermissionRoutes`、
+`createCredentialFormVisibility`），照抄即可：
+
+```ts
+export interface Thing { readonly doIt: () => void }
+export function createThing(dep: Dep): Thing {
+  let state: X | undefined          // 代替 #state
+  return { doIt: () => { /* 闭包捕获 */ } }
+}
+```
+
+需要运行时判别时用**标签 + 类型守卫**，不要 `instanceof`：
+
+```ts
+export function isCredentialForm(v: unknown): v is CredentialFormInteraction {
+  return (v as { kind?: unknown } | null | undefined)?.kind === 'aishell-credential-form'
+}
+```
+
+**排查手法**：构建后**一定检查 `lib/client.js` 是否存在且是新的**，不能只看退出码：
+
+```sh
+ls -l packages/<pkg>/lib/client.js     # 存在？mtime 是刚才？
+```
+
+构建耗时异常（>30s，正常约 1s）就是 panic 的信号，立刻停掉，别等。
+
 ---
 
 ## 14. 安全：密钥处理
@@ -1442,6 +1497,8 @@ secret-tool lookup service aishell-dsh username HW_ACCESS_KEY
 | `1 entry did not activate` | `ctx.effect` 内抛错 | 看紧随其后的堆栈 |
 | 网关 `403 AK not in whitelist` | **凭据被测试写坏了**，或凭据本身错 | 查 keyring 实际值 —— §15.1 |
 | 组件不渲染、且**无任何报错** | 多半是 `priority` 正值或 bundle 未刷新 | §13.6 的四步 |
+| `client bundles not found; run pnpm run build` + `lib/client.js` 不存在 | 浏览器半边有 class 私有字段，oxc panic；**CJS 崩、ESM 成功** | §13.8 |
+| 构建耗时异常（>30s，正常约 1s） | 同上，Rust panic 后进程不退出，表现为卡住 | 立刻停掉，§13.8 |
 
 ### 16.3 别做的事
 
@@ -1460,6 +1517,8 @@ secret-tool lookup service aishell-dsh username HW_ACCESS_KEY
 - ❌ **用 `marginLeft:'auto'` 调兄弟元素位置**（会顶到容器最边缘）—— §9.2.2
 - ❌ **从结构相似推断行为**（`single` 与 `list` 的 priority 语义相反）—— §13.7
 - ❌ **改了行为不改注释**（本次 hero chip 注释说"无 logo"，代码已有 logo）
+- ❌ **在 `src/client/` 里用 class 私有字段**（oxc panic → `lib/client.js` 不产出）—— §13.8
+- ❌ **只看构建退出码/`Build complete`**（ESM 成功不代表 CJS 成功）—— §13.8
 
 ---
 

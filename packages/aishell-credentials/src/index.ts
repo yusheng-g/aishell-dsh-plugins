@@ -39,6 +39,16 @@ export interface Config {
   accessKeyIdHint: Volatile<string>
   /** Readable verification failure the client form displays; set when the IAM check rejects. */
   lastError: Volatile<string>
+  /**
+   * Session waiting for credentials, or `''` when none is.
+   *
+   * The session id rather than a boolean because the browser needs both facts
+   * and they arrive together: "show the form" and "show it in this
+   * conversation". `conversation.composer` is session-scoped, so a form without
+   * a session has nowhere to render. Empty string rather than `undefined` so
+   * the setting stays one string type across the wire.
+   */
+  credentialRequestSession: Volatile<string>
 }
 
 /**
@@ -50,12 +60,52 @@ export const Config = z.object({
   credentialsStored: z.boolean().default(false).volatile(),
   accessKeyIdHint: z.string().default('').volatile(),
   lastError: z.string().default('').volatile(),
+  credentialRequestSession: z.string().default('').volatile(),
 })
 
 /** Credential store account names for Huawei Cloud credentials. */
 const AK_ACCOUNT = 'HW_ACCESS_KEY'
 const SK_ACCOUNT = 'HW_SECRET_KEY'
 const TOKEN_ACCOUNT = 'HW_SECURITY_TOKEN'
+
+/**
+ * What the credential form collects, as the asking package expects it back.
+ *
+ * Declared here rather than imported from `aishell-ops-deploy`: the two
+ * packages communicate over a Cordis event, not an import (see the event
+ * declaration below), and the form has no business depending on the MCP
+ * plugin's types. The shape is the contract; both sides state it.
+ *
+ * No region: the credential store holds none, and the region belongs to
+ * whoever is calling. The asking package adds its own when the answer reaches
+ * it.
+ */
+interface SuppliedCredentials {
+  readonly ak: string
+  readonly sk: string
+  /** Present only for STS credentials. */
+  readonly securityToken?: string
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * The MCP server asked for credentials and the store has none: show the
+     * form, and call `settle` when the person is done.
+     *
+     * Declared (not imported) on both sides because it is the whole interface
+     * between the credentials UI and the MCP plugin — the same shape the
+     * permission switch's route uses, one step less direct.
+     *
+     * @mode emit
+     */
+    'aishell/credential-request'(request: {
+      readonly settle: (credentials: SuppliedCredentials | undefined) => void
+      readonly signal: AbortSignal | undefined
+      readonly sessionId: string | undefined
+    }): void
+  }
+}
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
@@ -82,6 +132,16 @@ const IAM_HOST = 'iam.myhuaweicloud.com'
 const CREDENTIALS_PATH = '/api/aishell/credentials'
 /** Route the browser half clears credentials through (fetch routes have no DELETE). */
 const CLEAR_PATH = '/api/aishell/credentials/clear'
+
+/**
+ * Route the browser calls to decline the credential form.
+ *
+ * Separate from `clear`: clearing removes stored credentials, while this ends a
+ * request without touching the store — a person who already has credentials for
+ * something else, or who would rather set them up in Settings, must be able to
+ * say "not now" without wiping anything.
+ */
+const DISMISS_PATH = '/api/aishell/credentials/dismiss'
 
 /** Largest credential body accepted; a real payload is well under 1 KiB. */
 const MAX_BODY_BYTES = 8 * 1024
@@ -288,6 +348,66 @@ export function apply(ctx: Context, config: Config): void {
     notifyChanged: () => { ctx.emit('aishell/credentials-updated') },
   })
 
+  // ── The credential form ──────────────────────────────────────────────────
+  //
+  // ops-deploy emits `aishell/credential-request` when the MCP server asks for
+  // credentials and the store has none. We show the form (by pushing the
+  // pending flag the browser half renders from) and settle the prompt when the
+  // person is done — including when they cancel, which must not leave the tool
+  // call waiting forever.
+  //
+  // The settle callback is kept here rather than passed through the settings
+  // document: a function cannot ride a settings write, and the browser half has
+  // no need for it — it answers over the ordinary credential route, and this
+  // listener is what turns that answer into the tool call's result.
+  let settlePrompt: ((credentials: SuppliedCredentials | undefined) => void) | undefined
+
+  /**
+   * End the open form, if any: clear the flag the browser renders from and
+   * hand the credential back to the waiting call.
+   */
+  const settleCredentialForm = (credentials: SuppliedCredentials | undefined): void => {
+    const settle = settlePrompt
+    settlePrompt = undefined
+    recordStatus([{ op: 'set', path: ['credentialRequestSession'], value: '' }])
+    settle?.(credentials)
+  }
+
+  ctx.effect(() => ctx.on('aishell/credential-request', (request) => {
+    // Supersede any form already up: the newest request is the live call, and
+    // the older one has already been released by its own signal.
+    settlePrompt?.(undefined)
+    settlePrompt = request.settle
+    recordStatus([
+      { op: 'set', path: ['credentialRequestSession'], value: request.sessionId ?? '' },
+    ])
+
+    // A cancelled call takes the form down with it.
+    request.signal?.addEventListener('abort', () => {
+      if (settlePrompt === request.settle) settleCredentialForm(undefined)
+    }, { once: true })
+  }), 'aishell-credentials: credential form requests')
+
+  // Resume the waiting call once the person has stored credentials. The form
+  // answers over the ordinary credential route, which saves to the keyring and
+  // then announces the change — so this is where the tool call learns there is
+  // now something to sign with.
+  //
+  // No region travels here: this package stores none, and the prompt adds its
+  // own on the way back to the tool call.
+  ctx.effect(() => ctx.on('aishell/credentials-updated', () => {
+    if (settlePrompt === undefined) return
+    const ak = store.get(AK_ACCOUNT)
+    const sk = store.get(SK_ACCOUNT)
+    if (!ak || !sk) return
+    const securityToken = store.get(TOKEN_ACCOUNT)
+    settleCredentialForm({
+      ak,
+      sk,
+      ...(securityToken === undefined ? {} : { securityToken }),
+    })
+  }), 'aishell-credentials: resume the waiting call')
+
   // One registration per path: the route registry keys on the path and holds a
   // method set, so GET and POST on the same path must share one entry.
   ctx.effect(() => ctx.connection.fetch.register({
@@ -305,6 +425,18 @@ export function apply(ctx: Context, config: Config): void {
     requestBody: 'buffered',
     fetch: routes.clear,
   }), 'aishell-credentials: clear route')
+
+  // The person declined to enter credentials. Fail the blocked call now rather
+  // than leaving it waiting for an answer that is not coming.
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: DISMISS_PATH,
+    methods: ['POST'],
+    requestBody: 'buffered',
+    fetch: () => {
+      settleCredentialForm(undefined)
+      return Promise.resolve(Response.json({ ok: true }))
+    },
+  }), 'aishell-credentials: dismiss route')
 
   // The keyring is the source of truth, so on boot the stored flag is made to
   // agree with it. Verification is deliberately not repeated here: a transient

@@ -71,7 +71,7 @@ export type AishellCredentialsSectionProps =
  * changes independently of this plugin, and a stale check would be worse than
  * none.
  */
-const CREDENTIAL_URL =
+export const CREDENTIAL_URL =
   'https://console.huaweicloud.com/apiexplorer/#/openapi/IAM/doc?version=v3&api=CreateTemporaryAccessKeyByToken'
 
 /**

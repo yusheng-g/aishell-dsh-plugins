@@ -102,9 +102,15 @@ export async function syncTools(
         { name: tool.name, arguments: args },
         {
           signal: execution.signal,
+          // The conversation the credential form (if any) renders in. Carried
+          // per call because it comes from the caller's Agent, which only the
+          // execution context knows — the proxy itself never sees an Agent.
+          // The proxy reads it off `options` by name; the SDK ignores keys it
+          // does not know.
+          credentialSessionId: execution.agent?.session.id,
           timeout: options.toolCallTimeoutMs,
           toolDefinition: tool,
-        },
+        } as never,
       ),
     }))
   }
