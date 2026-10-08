@@ -27,6 +27,7 @@ const isExternal = (s: string): boolean =>
 // the shared cordis class.
 const HOST_EXTERNALS = [
   '@deepseek-ai/cordis',
+  '@deepseek-ai/dsh-home-paths',
   '@deepseek-ai/dsh-skill',
   '@deepseek-ai/dsh-subprocess',
 ] as const

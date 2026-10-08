@@ -4,7 +4,9 @@
  * Mounts the installable-skill manager for Huawei Cloud AI Shell: a catalog
  * store that refreshes `INSTALLABLE_SKILLS.json` from the upstream metadata
  * repository, an install/remove engine that runs catalog commands under fixed
- * allowlists, and the skill-panel routes served through `ctx.connection.fetch`
+ * allowlists (staged in the skills CLI's fixed global directory, then
+ * relocated into the dsh skills home), and the skill-panel routes served
+ * through `ctx.connection.fetch`
  * (browser half in `src/client/`). Not-installed catalog skills stay out of
  * the model-visible skill catalog: the agent only sees skills actually
  * installed on this machine, and discovery/install is the user's settings-
@@ -15,6 +17,7 @@
 
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 // Type-only: pulls the ctx.connection merge (the authenticated fetch registry).
@@ -27,8 +30,11 @@ import { createSkillRoutes } from './routes.ts'
 const DEFAULT_CATALOG_URL =
   'https://raw.gitcode.com/huawei-developers/metadata/raw/master/huaweicloud-skills/INSTALLABLE_SKILLS.json'
 
-/** Default periodic refresh cadence: once per day. */
-const DEFAULT_REFRESH_INTERVAL_MINUTES = 1440
+/** Default periodic refresh cadence: every 15 minutes. */
+const DEFAULT_REFRESH_INTERVAL_MINUTES = 15
+
+/** Fixed directory the skills CLI stages installs into (its global `-g` target). */
+const CLI_SKILLS_DIR = join(homedir(), '.agents', 'skills')
 
 /** Fixed catalog download deadline; a stalled refresh fails and keeps the previous file. */
 const CATALOG_DOWNLOAD_TIMEOUT_MS = 60_000
@@ -40,9 +46,9 @@ const COMMAND_TIMEOUT_MS = 120_000
 export interface Config {
   /** Catalog download URL. */
   readonly catalogUrl?: string
-  /** Local catalog file path. Default: `~/.agents/INSTALLABLE_SKILLS.json`. */
+  /** Local catalog file path. Default: `~/.dsh/INSTALLABLE_SKILLS.json`. */
   readonly catalogPath?: string
-  /** Skill installation directory. Default: `~/.agents/skills`. */
+  /** Skill installation directory. Default: `~/.dsh/skills`. */
   readonly skillsDir?: string
   /** Periodic catalog refresh interval in minutes; `0` refreshes at startup only. */
   readonly refreshIntervalMinutes?: number
@@ -68,8 +74,9 @@ export const inject = ['subprocess', 'connection']
  * @param config - resolved plugin configuration.
  */
 export function apply(ctx: Context, config: Config = {}): void {
-  const catalogPath = config.catalogPath ?? join(homedir(), '.agents', 'INSTALLABLE_SKILLS.json')
-  const skillsDir = config.skillsDir ?? join(homedir(), '.agents', 'skills')
+  const dshHome = resolveDshHome()
+  const catalogPath = config.catalogPath ?? join(dshHome, 'INSTALLABLE_SKILLS.json')
+  const skillsDir = config.skillsDir ?? join(dshHome, 'skills')
   const logger = ctx.logger('aishell-skill-manager')
 
   const catalog = new CatalogStore({
@@ -81,9 +88,18 @@ export function apply(ctx: Context, config: Config = {}): void {
   })
   const installer = new SkillInstallEngine({
     skillsDir,
+    cliSkillsDir: CLI_SKILLS_DIR,
     subprocess: ctx.subprocess,
     commandTimeoutMs: COMMAND_TIMEOUT_MS,
     logger,
+  })
+  // Replay the journal before any route can trigger a new operation; the
+  // engine's per-name locks serialize any overlap with user actions.
+  void installer.recover().catch(error => {
+    logger.warn(
+      'aishell-skill-manager: startup recovery failed: %s',
+      error instanceof Error ? error.message : String(error),
+    )
   })
   const stopRefresh = catalog.start()
   const routes = createSkillRoutes({ catalog, installer, skillsDir })
