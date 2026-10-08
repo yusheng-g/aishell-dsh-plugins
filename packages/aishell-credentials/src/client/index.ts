@@ -28,7 +28,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 // composer chain selects from) and its SessionPendingInteractionMap.
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import { AishellCredentialsSection } from './AishellCredentialsSection.tsx'
-import type { AishellCredentialsInjected, CredentialStatus, SaveVerdict } from './AishellCredentialsSection.tsx'
+import type { AishellCredentialsInjected } from './AishellCredentialsSection.tsx'
+import type { CredentialStatus, SaveVerdict } from './credential-status.ts'
 import { AishellAccountHint, type AishellAccountHintInjected } from './AishellAccountHint.tsx'
 import { AishellHeroChip, type AishellHeroChipInjected } from './AishellHeroChip.tsx'
 import { CredentialRequestForm, type CredentialRequestFormInjected } from './CredentialRequestForm.tsx'
@@ -90,6 +91,32 @@ async function postJson(route: string, body?: unknown): Promise<SaveVerdict> {
   } catch (error) {
     return { ok: false, error: `无法连接宿主凭据服务：${error instanceof Error ? error.message : String(error)}` }
   }
+}
+
+/**
+ * Store one credential through the Host route.
+ *
+ * Both surfaces that collect a credential — the Settings section and the
+ * composer form shown while an MCP call is blocked — go through this, so a
+ * field added to one cannot be silently missing from the other's body. The
+ * route is the same one the Settings section has always used, so IAM
+ * verification, storage and the account chip behave identically whichever
+ * surface collected the value.
+ *
+ * An absent SecurityToken is omitted rather than sent empty: the Host reads an
+ * empty string as absent anyway, so sending it would only make the wire shape
+ * depend on which form was used.
+ */
+function saveCredential(
+  accessKeyId: string,
+  secretAccessKey: string,
+  securityToken?: string,
+): Promise<SaveVerdict> {
+  return postJson(CREDENTIALS_ROUTE, {
+    accessKeyId,
+    secretAccessKey,
+    ...(securityToken === undefined ? {} : { securityToken }),
+  })
 }
 
 /**
@@ -178,14 +205,7 @@ export function apply(ctx: ClientContext): void {
       inject: (): AishellCredentialsInjected => ({
         hooks: { credentials: status },
         t,
-        save: (accessKeyId, secretAccessKey, securityToken) => postJson(
-          CREDENTIALS_ROUTE,
-          {
-            accessKeyId,
-            secretAccessKey,
-            ...(securityToken === undefined ? {} : { securityToken }),
-          },
-        ),
+        save: saveCredential,
         clear: () => clearBothStores(),
       }),
     }, AishellCredentialsSection))), 'aishell-credentials: settings section')
@@ -238,14 +258,7 @@ export function apply(ctx: ClientContext): void {
       isCredentialForm(pendingInteraction) ? pendingInteraction : null,
     locale: NS,
     inject: (): CredentialRequestFormInjected => ({
-      save: (accessKeyId, secretAccessKey, securityToken) => postJson(
-        CREDENTIALS_ROUTE,
-        {
-          accessKeyId,
-          secretAccessKey,
-          ...(securityToken === undefined ? {} : { securityToken }),
-        },
-      ),
+      save: saveCredential,
       // Settling without credentials: tell the Host, which clears the pending
       // flag and fails the blocked call with a readable message. Ending it here
       // would leave the tool call waiting for an answer that will never come.

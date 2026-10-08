@@ -41,9 +41,10 @@ import { createCredentialsStore } from '@huaweicloud/aishell-dsh-credentials-sto
 import { CredentialClient, type HostCredentials } from './client.ts'
 import { syncTools, type ToolDisposers } from './tools.ts'
 import { createPermissionRoutes, PERMISSION_PATH } from './permission-route.ts'
+import { registerPermissionPolicyContext } from './permission-context.ts'
 import { CREDENTIAL_RESET_PATH, resetStoredCredentials } from './credential-route.ts'
 import { createCredentialPrompter } from './credential-prompt.ts'
-import { readPermissionMode, type PermissionModeState } from './permission.ts'
+import { readPermissionMode, type PermissionMode, type PermissionModeState } from './permission.ts'
 
 /** Plugin config. */
 export interface Config {
@@ -222,12 +223,23 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     void connection.close()
   }, 'aishell-ops-deploy: MCP connection')
 
-  // Permission mode switch. The mode itself lives in the MCP server process
-  // (it is out-of-band state the model must not see or set); this route is the
-  // browser half's only way to read and change it. Registered unconditionally:
-  // an unconnected server answers with an error the UI can display, which is
-  // more useful than a chip that silently does nothing.
-  const routes = createPermissionRoutes({ client: () => connection.client })
+  // Permission mode. The mode itself lives in the MCP server process (it is
+  // out-of-band state the model must not see or set); this route is the browser
+  // half's only way to read and change it. Registered unconditionally: an
+  // unconnected server answers with an error the UI can display, which is more
+  // useful than a chip that silently does nothing.
+  //
+  // `mode` is the snapshot the prompt context reads. A prompt provider is
+  // synchronous and cannot await `permission/get_mode`, so the mode is kept
+  // here and refreshed at the two points that can change it: the initial read
+  // below, and a successful switch through the route. A failed switch leaves
+  // the server unchanged, so it leaves this unchanged too.
+  let mode: PermissionMode | undefined
+  const routes = createPermissionRoutes({
+    client: () => connection.client,
+    notifyChanged: (next) => { mode = next },
+  })
+  registerPermissionPolicyContext(ctx, () => mode)
   ctx.effect(() => ctx.connection.fetch.register({
     path: PERMISSION_PATH,
     methods: ['GET', 'POST'],
@@ -254,6 +266,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   // deliberately not passed to the child — see the config note above.
   try {
     const state: PermissionModeState = await readPermissionMode(connection.client)
+    // Seed the snapshot the prompt context reads, so the first assembly already
+    // knows the mode rather than staying silent until someone flips it.
+    mode = state.mode
     logger.info(`permission mode: ${state.mode} (default ${state.default})`)
   } catch (error) {
     logger.warn(`could not read the initial permission mode: ${String(error)}`)

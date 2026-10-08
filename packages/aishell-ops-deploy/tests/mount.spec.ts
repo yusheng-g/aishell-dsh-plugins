@@ -60,9 +60,14 @@ vi.mock('../src/tools.ts', () => ({
 }))
 
 /** Routes registered on the stubbed connection service, by path. */
-const registeredRoutes = new Map<string, { methods: readonly string[] }>()
+const registeredRoutes = new Map<string, {
+  methods: readonly string[]
+  fetch?: (request: Request) => Promise<Response>
+}>()
 /** Mode the stubbed server reports for the initial read. */
 let serverMode = 'read_only'
+/** The policy contribution registered on the stubbed system prompt, if any. */
+let policyContext: { name: string, order: number, text: () => string } | undefined
 
 vi.mock('../src/permission.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/permission.ts')>()
@@ -86,11 +91,25 @@ function makeCtx(): { ctx: never, logger: { info: ReturnType<typeof vi.fn>, warn
     tools: { register: () => () => {} },
     connection: {
       fetch: {
-        register: (route: { path: string, methods: readonly string[] }) => {
+        register: (route: { path: string, methods: readonly string[], fetch?: (request: Request) => Promise<Response> }) => {
           registeredRoutes.set(route.path, route)
           return () => { registeredRoutes.delete(route.path) }
         },
       },
+    },
+    // The real service resolves `ctx.inject` immediately when the dependency is
+    // present, which is the case this stub models; the absent-service path is
+    // covered in permission-context.spec.ts.
+    inject: (_deps: string[], fn: (scope: unknown) => void) => {
+      fn({
+        systemPrompt: {
+          context: (contribution: { name: string, order: number, text: () => string }) => {
+            policyContext = contribution
+            return () => { policyContext = undefined }
+          },
+          getContextOrder: () => 115,
+        },
+      })
     },
   }
   return { ctx: ctx as never, logger }
@@ -109,6 +128,7 @@ beforeEach(() => {
   connected = false
   registeredRoutes.clear()
   serverMode = 'read_only'
+  policyContext = undefined
 })
 
 describe('ops-deploy — mount', () => {
@@ -288,6 +308,68 @@ describe('ops-deploy — mount', () => {
 
     await expect(apply(ctx, {})).resolves.toBeUndefined()
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('could not read the initial permission mode'))
+    spy.mockRestore()
+  })
+})
+
+describe('ops-deploy — the read-only policy context', () => {
+  it('seeds the mode from the startup read, before any switch', async () => {
+    // The provider is synchronous, so an unseeded snapshot would leave the
+    // prompt silent until someone happened to flip the switch.
+    serverMode = 'read_only'
+    const { ctx } = makeCtx()
+
+    await apply(ctx, {})
+
+    expect(policyContext?.text()).toContain('read-only')
+  })
+
+  it('announces nothing when the server starts read-write', async () => {
+    serverMode = 'read_write'
+    const { ctx } = makeCtx()
+
+    await apply(ctx, {})
+
+    expect(policyContext?.text()).toBe('')
+  })
+
+  it('refreshes the snapshot when the switch succeeds', async () => {
+    // The whole point of the snapshot: a switch must reach the next assembly.
+    // Without this the gate would refuse a call the prompt had just invited.
+    serverMode = 'read_only'
+    const { ctx } = makeCtx()
+    await apply(ctx, {})
+    expect(policyContext?.text()).toContain('read-only')
+
+    const response = await registeredRoutes.get('/api/aishell/permission')?.fetch?.(
+      new Request('http://localhost/api/aishell/permission', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mode: 'read_write' }),
+      }),
+    )
+
+    expect(await response?.json()).toMatchObject({ ok: true, mode: 'read_write' })
+    expect(policyContext?.text()).toBe('')
+  })
+
+  it('leaves the snapshot alone when the switch fails', async () => {
+    // The server is unchanged, so announcing read-write would be a lie the
+    // gate then contradicts by refusing the next write.
+    const { ctx } = makeCtx()
+    await apply(ctx, {})
+    const permission = await import('../src/permission.ts')
+    const spy = vi.spyOn(permission, 'writePermissionMode').mockRejectedValueOnce(new Error('link down'))
+
+    await registeredRoutes.get('/api/aishell/permission')?.fetch?.(
+      new Request('http://localhost/api/aishell/permission', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mode: 'read_write' }),
+      }),
+    )
+
+    expect(policyContext?.text()).toContain('read-only')
     spy.mockRestore()
   })
 })

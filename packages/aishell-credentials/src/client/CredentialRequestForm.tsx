@@ -32,8 +32,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { InjectFace, PropsRuntime, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 // Type-only: merges the `aishell` key into LocaleNamespaceMap.
 import type {} from './locales.ts'
-import type { SaveVerdict } from './AishellCredentialsSection.tsx'
-import { CREDENTIAL_URL } from './AishellCredentialsSection.tsx'
+import { CREDENTIAL_URL, type SaveVerdict } from './credential-status.ts'
 
 /** Injected handle bound in apply(). */
 export interface CredentialRequestFormInjected {

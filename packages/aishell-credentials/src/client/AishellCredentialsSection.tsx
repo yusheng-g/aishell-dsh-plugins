@@ -19,24 +19,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { InjectFace, PropsLocale, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 // Type-only: merges the `aishell` key into LocaleNamespaceMap.
 import type {} from './locales.ts'
-
-/** Credential presence descriptor (values never cross the wire). */
-export interface CredentialStatus {
-  readonly hasAccessKey: boolean
-  readonly hasSecretKey: boolean
-  readonly hasSecurityToken: boolean
-  readonly accessKeyIdHint: string
-  readonly lastError: string
-}
-
-/** Verdict the Host credential route returns for a save or clear. */
-export interface SaveVerdict {
-  readonly ok: boolean
-  /** Verified account name; present only on success. */
-  readonly accountName?: string
-  /** User-readable failure; present only on rejection. */
-  readonly error?: string
-}
+import { CREDENTIAL_URL, type CredentialStatus, type SaveVerdict } from './credential-status.ts'
 
 /** Injected callbacks bound in apply() and spread as props by the renderer. */
 export interface AishellCredentialsInjected {
@@ -57,22 +40,6 @@ export type AishellCredentialsSectionProps =
   & PropsRuntime<'settings.section'>
   & PropsLocale<'aishell'>
   & InjectFace<AishellCredentialsInjected>
-
-/**
- * Where a user obtains credentials.
- *
- * API Explorer's page for `CreateTemporaryAccessKeyByToken` — the operation
- * that mints a temporary AK/SK/security-token triple from an IAM token. Linked
- * from the form because the alternative, a permanent access key created in "My
- * Credentials", has no expiry and cannot be scoped down; steering users to the
- * temporary kind is the point of showing this at all.
- *
- * Not fetched or validated at build time: it is a console URL whose content
- * changes independently of this plugin, and a stale check would be worse than
- * none.
- */
-export const CREDENTIAL_URL =
-  'https://console.huaweicloud.com/apiexplorer/#/openapi/IAM/doc?version=v3&api=CreateTemporaryAccessKeyByToken'
 
 /**
  * Status dot for one field label.

@@ -34,7 +34,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { InjectFace, PropsRuntime, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 // Type-only: merges the `aishell` key into LocaleNamespaceMap.
 import type {} from './locales.ts'
-import type { CredentialStatus } from './AishellCredentialsSection.tsx'
+import type { CredentialStatus } from './credential-status.ts'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { usePermissionMode } from './permission-mode.ts'
 import { CHIP_CLASS, HUAWEI_LOGO_PATH, HUAWEI_RED, ensureChipStyles } from './huawei-mark.ts'
