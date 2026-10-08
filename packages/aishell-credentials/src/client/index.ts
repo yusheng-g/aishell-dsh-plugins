@@ -27,6 +27,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { AishellCredentialsSection } from './AishellCredentialsSection.tsx'
 import type { AishellCredentialsInjected, CredentialStatus, SaveVerdict } from './AishellCredentialsSection.tsx'
 import { AishellAccountHint, type AishellAccountHintInjected } from './AishellAccountHint.tsx'
+import { AishellHeroChip, type AishellHeroChipInjected } from './AishellHeroChip.tsx'
 import { NS, zh, en } from './locales.ts'
 
 /** Non-secret status fields of the Host entry this page reads. */
@@ -139,4 +140,26 @@ export function apply(ctx: ClientContext): void {
       locale: NS,
       inject: (): AishellAccountHintInjected => ({ hooks: { credentials: status }, t }),
     }, AishellAccountHint)), 'aishell-credentials: account hint chip')
+
+  // New-Session counterpart. The composer dock above does not render until a
+  // session exists — DSH guards that slot with `variant === "composer" &&
+  // sessionId !== undefined` — so a blank session showed neither the account
+  // nor the mode. This slot sits in the hero row beside the workspace picker
+  // and the agent-preset control, which is the row of New-Session settings.
+  ctx.effect(() => ctx.slots.inject('conversation.hero.workspace', () => {
+    const dispose = ctx.slots.register({
+      name: 'conversation.hero.workspace',
+      // A `single` slot renders its LOWEST-priority entry, and the default is
+      // 0 — so a positive priority silently loses to whatever holds the slot,
+      // and this component is registered but never rendered (its `inject`
+      // callback never runs). Negative wins, which is the same trick
+      // aishell-brand uses to shadow the official brand mark. `id`/`order`
+      // also do not apply here: those belong to the multi-entry slots this
+      // plugin's other two registrations use.
+      priority: -1,
+      locale: NS,
+      inject: (): AishellHeroChipInjected => ({ hooks: { credentials: status } }),
+    }, AishellHeroChip)
+    return dispose
+  }), 'aishell-credentials: hero account chip')
 }
