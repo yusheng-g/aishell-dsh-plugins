@@ -22,3 +22,15 @@
 - insert:
     - id: aishell-ops-deploy
       name: '@huaweicloud/aishell-dsh-ops-deploy'
+
+# disabled upstream rows (id-targeted; this layer applies after the official bundles)
+- id: deepseek-account
+  disabled: true
+- id: account-controller
+  disabled: true
+- id: ui-settings-account
+  disabled: true
+- id: llm-deepseek
+  disabled: true
+- id: llm-deepseek-account
+  disabled: true
