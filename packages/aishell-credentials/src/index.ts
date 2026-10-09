@@ -17,7 +17,7 @@
  * This plugin owns credential management; `aishell-tokenhub` only consumes the
  * stored credentials.
  *
- * @module @huaweicloud/aishell-dsh-client-credentials
+ * @module @huaweidevtools/aishell-dsh-client-credentials
  */
 
 import type { Context, Volatile } from '@deepseek-ai/cordis'
@@ -28,8 +28,8 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 // merge (the Loader row whose id is this entry's settings namespace).
 import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
-import { createCredentialsStore, type CredentialsStore } from '@huaweicloud/aishell-dsh-credentials-store'
-import { sign } from '@huaweicloud/aishell-dsh-credentials-store/signer'
+import { createCredentialsStore, type CredentialsStore } from '@huaweidevtools/aishell-dsh-credentials-store'
+import { sign } from '@huaweidevtools/aishell-dsh-credentials-store/signer'
 
 /** Plugin config — non-secret status the browser half reads. */
 export interface Config {

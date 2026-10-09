@@ -20,7 +20,7 @@
  * this plugin does not pass those variables (see `readCredentials` in
  * index.ts), and has nothing to report here.
  *
- * @module @huaweicloud/aishell-dsh-ops-deploy/credential
+ * @module @huaweidevtools/aishell-dsh-ops-deploy/credential
  */
 
 import type { Client } from '@modelcontextprotocol/client'

@@ -1,4 +1,4 @@
-# @huaweicloud/aishell-dsh-brand
+# @huaweidevtools/aishell-dsh-brand
 
 AI Shell brand reskin for DSH web. Replaces the default DeepSeek fish mark in the sidebar and blank-session hero with the AI Shell icon and wordmark.
 
@@ -21,7 +21,7 @@ SVG assets are inlined as CSS `background-image` data URIs via lightningcss CSS 
 dsh plugin --profile <name> add link:<repo>/packages/aishell-brand
 
 # Or via the aishell-base bundle:
-dsh plugin --profile <name> add @huaweicloud/aishell-dsh-base
+dsh plugin --profile <name> add @huaweidevtools/aishell-dsh-base
 ```
 
 ## What it does NOT touch

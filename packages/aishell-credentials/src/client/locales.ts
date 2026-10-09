@@ -1,7 +1,7 @@
 /**
  * aishell credentials locale dictionaries.
  *
- * @module @huaweicloud/aishell-dsh-client-credentials/client/locales
+ * @module @huaweidevtools/aishell-dsh-client-credentials/client/locales
  */
 
 /** Dictionary namespace owned by this plugin. */

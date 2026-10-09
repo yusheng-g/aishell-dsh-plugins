@@ -9,7 +9,7 @@
 
 import { describe, it, expect, vi } from 'vitest'
 import { createCredentialRoutes, type CredentialRoutesDeps } from '../src/index.ts'
-import { MemoryBackend } from '@huaweicloud/aishell-dsh-credentials-store'
+import { MemoryBackend } from '@huaweidevtools/aishell-dsh-credentials-store'
 
 /** In-memory store standing in for the keyring. */
 function makeStore(): MemoryBackend {

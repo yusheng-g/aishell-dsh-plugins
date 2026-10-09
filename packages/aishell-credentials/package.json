@@ -1,8 +1,15 @@
 {
-  "name": "@huaweicloud/aishell-dsh-client-credentials",
+  "name": "@huaweidevtools/aishell-dsh-client-credentials",
   "description": "AI Shell credentials settings panel — web form for storing Huawei Cloud AK/SK in the credential store",
-  "version": "0.0.2",
-  "private": true,
+  "version": "0.0.1-beta.0",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yusheng-g/aishell-dsh-plugins.git",
+    "directory": "packages/aishell-credentials"
+  },
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
@@ -27,14 +34,18 @@
         "@deepseek-ai/dsh-api-remotes"
       ],
       "platform": "web"
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
     }
   },
   "scripts": {
-    "build:bundle": "tsdown"
+    "build:bundle": "tsdown",
+    "prepublishOnly": "node ../../scripts/check-packages.mjs --prepublish --only aishell-credentials"
   },
   "license": "Apache-2.0",
   "dependencies": {
-    "@huaweicloud/aishell-dsh-credentials-store": "workspace:*"
+    "@huaweidevtools/aishell-dsh-credentials-store": "workspace:*"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.4",
@@ -62,6 +73,7 @@
   "files": [
     "lib/index.js",
     "lib/client.js",
-    "lib/types/**/*.d.ts"
+    "lib/types/**/*.d.ts",
+    "cordis.patch.yml"
   ]
 }

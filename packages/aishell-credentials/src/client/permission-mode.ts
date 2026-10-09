@@ -5,7 +5,7 @@
  * it over the plugin's own MCP connection; this module owns the fetch and the
  * state hook so the composer chip and the hero chip cannot drift apart.
  *
- * @module @huaweicloud/aishell-dsh-client-credentials/client/permission-mode
+ * @module @huaweidevtools/aishell-dsh-client-credentials/client/permission-mode
  */
 
 import { useEffect, useState } from 'react'

@@ -1,5 +1,5 @@
 {
-  "name": "@huaweicloud/aishell-dsh-plugins-root",
+  "name": "@huaweidevtools/aishell-dsh-plugins-root",
   "private": true,
   "type": "module",
   "version": "0.0.0",
@@ -9,12 +9,15 @@
     "node": "^22.19.0 || >=24.0.0"
   },
   "scripts": {
-    "build": "tsc -b && pnpm -r run build:bundle && node scripts/aggregate.mjs",
+    "build": "pnpm -r run build:bundle && tsc -b && node scripts/aggregate.mjs",
     "aggregate": "node scripts/aggregate.mjs",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "typecheck": "tsc -b",
-    "lint": "oxlint packages"
+    "lint": "oxlint packages",
+    "check:packages": "node scripts/check-packages.mjs",
+    "publish:beta": "pnpm -r publish --tag beta --publish-branch main",
+    "bump:version": "node scripts/bump-version.mjs"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "^4.0.4",

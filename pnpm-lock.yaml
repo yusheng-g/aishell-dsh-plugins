@@ -47,19 +47,19 @@ importers:
       '@deepseek-ai/dsh-mcp-client':
         specifier: 0.2.0-rc.1 || 0.2.1-alpha.1 || ^0.2.1
         version: 0.2.0-rc.1(adf7d7ea6da6ef13214a8d95303347aa)
-      '@huaweicloud/aishell-dsh-brand':
+      '@huaweidevtools/aishell-dsh-brand':
         specifier: workspace:*
         version: link:../aishell-brand
-      '@huaweicloud/aishell-dsh-client-credentials':
+      '@huaweidevtools/aishell-dsh-client-credentials':
         specifier: workspace:*
         version: link:../aishell-credentials
-      '@huaweicloud/aishell-dsh-credentials-store':
+      '@huaweidevtools/aishell-dsh-credentials-store':
         specifier: workspace:*
         version: link:../credentials-store
-      '@huaweicloud/aishell-dsh-ops-deploy':
+      '@huaweidevtools/aishell-dsh-ops-deploy':
         specifier: workspace:*
         version: link:../aishell-ops-deploy
-      '@huaweicloud/aishell-dsh-tokenhub':
+      '@huaweidevtools/aishell-dsh-tokenhub':
         specifier: workspace:*
         version: link:../aishell-tokenhub
 
@@ -95,7 +95,7 @@ importers:
 
   packages/aishell-credentials:
     dependencies:
-      '@huaweicloud/aishell-dsh-credentials-store':
+      '@huaweidevtools/aishell-dsh-credentials-store':
         specifier: workspace:*
         version: link:../credentials-store
     devDependencies:
@@ -156,7 +156,7 @@ importers:
       '@deepseek-ai/dsh-mcp-client':
         specifier: 0.2.0-rc.1
         version: 0.2.0-rc.1(adf7d7ea6da6ef13214a8d95303347aa)
-      '@huaweicloud/aishell-dsh-credentials-store':
+      '@huaweidevtools/aishell-dsh-credentials-store':
         specifier: workspace:*
         version: link:../credentials-store
       '@modelcontextprotocol/client':
@@ -187,7 +187,7 @@ importers:
 
   packages/aishell-tokenhub:
     dependencies:
-      '@huaweicloud/aishell-dsh-credentials-store':
+      '@huaweidevtools/aishell-dsh-credentials-store':
         specifier: workspace:*
         version: link:../credentials-store
       eventsource-parser:

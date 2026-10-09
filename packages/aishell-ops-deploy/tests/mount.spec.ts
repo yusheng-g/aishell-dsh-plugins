@@ -22,7 +22,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 /** Credential values the mocked store returns, keyed by store account name. */
 const credentials = new Map<string, string>()
 
-vi.mock('@huaweicloud/aishell-dsh-credentials-store', () => ({
+vi.mock('@huaweidevtools/aishell-dsh-credentials-store', () => ({
   createCredentialsStore: () => ({
     get: (account: string) => credentials.get(account),
     set: (account: string, value: string) => { credentials.set(account, value) },

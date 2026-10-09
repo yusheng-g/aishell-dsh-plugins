@@ -5,4 +5,4 @@
 # conversation.hero.brand.mark, replacing the default DeepSeek fish mark).
 - insert:
     - id: aishell-brand
-      name: '@huaweicloud/aishell-dsh-brand'
+      name: '@huaweidevtools/aishell-dsh-brand'

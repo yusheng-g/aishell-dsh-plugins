@@ -6,7 +6,7 @@
  * `Authorization`, `x-sdk-date`, and `x-security-token` headers to attach
  * to a `fetch` call.
  *
- * @module @huaweicloud/aishell-dsh-credentials-store/signer
+ * @module @huaweidevtools/aishell-dsh-credentials-store/signer
  */
 
 import crypto from 'node:crypto'

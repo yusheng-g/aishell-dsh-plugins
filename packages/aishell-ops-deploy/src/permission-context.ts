@@ -37,7 +37,7 @@
  * Closing it for real is a network-layer decision — leaving the resource
  * unreachable — not something a plugin can do.
  *
- * @module @huaweicloud/aishell-dsh-ops-deploy/permission-context
+ * @module @huaweidevtools/aishell-dsh-ops-deploy/permission-context
  */
 
 import type { Context } from '@deepseek-ai/cordis'

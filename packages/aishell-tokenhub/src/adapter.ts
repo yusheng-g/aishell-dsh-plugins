@@ -6,7 +6,7 @@
  * exchange — every request (chat + model listing) is signed with the user's
  * AK/SK credentials read from the credential store.
  *
- * @module @huaweicloud/aishell-dsh-tokenhub/adapter
+ * @module @huaweidevtools/aishell-dsh-tokenhub/adapter
  */
 
 import {
@@ -22,11 +22,11 @@ import type {
   ModelModality,
   StreamChunk,
 } from '@deepseek-ai/dsh-llm'
-import type { CredentialsStore } from '@huaweicloud/aishell-dsh-credentials-store'
+import type { CredentialsStore } from '@huaweidevtools/aishell-dsh-credentials-store'
 import { serializeRequest } from './serialize.ts'
 import { translate } from './translate.ts'
 import { parseSse } from './sse.ts'
-import { type SignCredentials, sign } from '@huaweicloud/aishell-dsh-credentials-store/signer'
+import { type SignCredentials, sign } from '@huaweidevtools/aishell-dsh-credentials-store/signer'
 import type { WireModel, WireModelList } from './types.ts'
 
 /** Adapter construction options. */

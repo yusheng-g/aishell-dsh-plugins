@@ -1503,11 +1503,11 @@ deps:               # 子包目录,写进 package.json dependencies 为 workspac
 # from ../aishell-tokenhub
 - insert:
     - id: aishell-tokenhub
-      name: '@huaweicloud/aishell-dsh-tokenhub'
+      name: '@huaweidevtools/aishell-dsh-tokenhub'
 # from ../aishell-credentials
 - insert:
     - id: aishell-client-credentials
-      name: '@huaweicloud/aishell-dsh-client-credentials'
+      name: '@huaweidevtools/aishell-dsh-client-credentials'
 ```
 
 ### 20.3 独立安装 vs bundle
@@ -1521,7 +1521,7 @@ dsh plugin --profile <name> add link:<repo>/packages/aishell-tokenhub
 聚合包 `aishell-base` 一键全套:
 
 ```sh
-dsh plugin --profile <name> add @huaweicloud/aishell-dsh-base
+dsh plugin --profile <name> add @huaweidevtools/aishell-dsh-base
 ```
 
 聚合 bundle 的 row id 命名空间化(`aishell-*`),所以**聚合 bundle 和独立安装同一包可以共存**,不触发 loader 的 duplicate-entry-id 检查。

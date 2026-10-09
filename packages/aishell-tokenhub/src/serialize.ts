@@ -4,7 +4,7 @@
  * Text-only: image blocks are not mapped (the gateway adapter is for text
  * models; image support can be added later by extending `blocksToText`).
  *
- * @module @huaweicloud/aishell-dsh-tokenhub/serialize
+ * @module @huaweidevtools/aishell-dsh-tokenhub/serialize
  */
 
 import type { ContentBlock, GenerateOptions } from '@deepseek-ai/dsh-llm'

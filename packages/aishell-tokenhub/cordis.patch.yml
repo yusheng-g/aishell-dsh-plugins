@@ -4,4 +4,4 @@
 # credential store). Credentials are managed by aishell-credentials.
 - insert:
     - id: aishell-tokenhub
-      name: '@huaweicloud/aishell-dsh-tokenhub'
+      name: '@huaweidevtools/aishell-dsh-tokenhub'

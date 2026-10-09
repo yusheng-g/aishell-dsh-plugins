@@ -16,7 +16,7 @@
  * string enums is not worth the install. The validators below are the whole
  * requirement: a tagged object that checks one field against a literal list.
  *
- * @module @huaweicloud/aishell-dsh-ops-deploy/permission
+ * @module @huaweidevtools/aishell-dsh-ops-deploy/permission
  */
 
 import type { Client } from '@modelcontextprotocol/client'

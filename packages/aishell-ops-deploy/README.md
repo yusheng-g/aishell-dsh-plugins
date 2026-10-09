@@ -1,4 +1,4 @@
-# @huaweicloud/aishell-dsh-ops-deploy
+# @huaweidevtools/aishell-dsh-ops-deploy
 
 Mounts the [huaweicloud-ops-deploy](https://github.com/huawei-developers/mcp-huaweicloud-ops-deploy) MCP server onto DSH, giving every agent that carries this plugin Huawei Cloud infrastructure tools out of the box — Terraform deployment workflows, OpenAPI calls, resource inventory, and cost estimates.
 
@@ -35,7 +35,7 @@ The aishell credential store keeps AK/SK in the OS keyring, not in environment v
 dsh plugin --profile <name> add link:<repo>/packages/aishell-ops-deploy
 
 # Or via the aishell-base bundle (full stack — credentials UI included):
-dsh plugin --profile <name> add @huaweicloud/aishell-dsh-base
+dsh plugin --profile <name> add @huaweidevtools/aishell-dsh-base
 ```
 
 `@deepseek-ai/dsh-mcp-client` is pulled in as a shared runtime dependency by the `aishell-base` bundle. For a standalone install, add it to the profile root or a parent bundle so the Loader can resolve the programmatic entry.
@@ -57,7 +57,7 @@ dsh plugin --profile <name> add @huaweicloud/aishell-dsh-base
 
 ```sh
 node --input-type=module -e "
-import { createCredentialsStore } from '@huaweicloud/aishell-dsh-credentials-store';
+import { createCredentialsStore } from '@huaweidevtools/aishell-dsh-credentials-store';
 const s = createCredentialsStore();
 s.set('HW_ACCESS_KEY', 'your-ak');
 s.set('HW_SECRET_KEY', 'your-sk');

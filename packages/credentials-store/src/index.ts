@@ -12,7 +12,7 @@
  * `cordis.patch.yml`, no `apply`. DSH's own `ctx.credentials` is untouched;
  * user-configured models and `.credentials.yaml` keep working.
  *
- * @module @huaweicloud/aishell-dsh-credentials-store
+ * @module @huaweidevtools/aishell-dsh-credentials-store
  */
 
 import { KeyringBackend } from './backends/keyring.ts'

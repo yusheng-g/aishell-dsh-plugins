@@ -10,11 +10,11 @@
  * Credential management (settings namespace + watch → store transfer) lives
  * in `aishell-credentials`; this plugin only consumes the stored credentials.
  *
- * @module @huaweicloud/aishell-dsh-tokenhub
+ * @module @huaweidevtools/aishell-dsh-tokenhub
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import { createCredentialsStore } from '@huaweicloud/aishell-dsh-credentials-store'
+import { createCredentialsStore } from '@huaweidevtools/aishell-dsh-credentials-store'
 import { GatewayAdapter } from './adapter.ts'
 
 export type { GatewayAdapter, GatewayAdapterOptions } from './adapter.ts'

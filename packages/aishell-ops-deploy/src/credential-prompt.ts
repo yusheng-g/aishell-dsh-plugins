@@ -29,7 +29,7 @@
  * single prompt and a single answer — a second form for a request the person is
  * already looking at would be noise, and could be answered inconsistently.
  *
- * @module @huaweicloud/aishell-dsh-ops-deploy/credential-prompt
+ * @module @huaweidevtools/aishell-dsh-ops-deploy/credential-prompt
  */
 
 import type { Context } from '@deepseek-ai/cordis'

@@ -6,4 +6,4 @@
 # package's lib/client.js).
 - insert:
     - id: aishell-client-credentials
-      name: '@huaweicloud/aishell-dsh-client-credentials'
+      name: '@huaweidevtools/aishell-dsh-client-credentials'

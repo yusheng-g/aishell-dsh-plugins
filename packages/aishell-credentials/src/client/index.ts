@@ -10,7 +10,7 @@
  * verified account name come back through `ctx.configForms`, which the section
  * and the composer chip read.
  *
- * @module @huaweicloud/aishell-dsh-client-credentials/client
+ * @module @huaweidevtools/aishell-dsh-client-credentials/client
  */
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'

@@ -1,8 +1,15 @@
 {
-  "name": "@huaweicloud/aishell-dsh-base",
+  "name": "@huaweidevtools/aishell-dsh-base",
   "description": "aishell DSH profile base layer — aggregates aishell plugin packages over dsh-base",
-  "version": "0.0.2",
-  "private": true,
+  "version": "0.0.1-beta.0",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yusheng-g/aishell-dsh-plugins.git",
+    "directory": "packages/aishell-base"
+  },
   "type": "module",
   "dsh": {
     "bundle": {
@@ -18,11 +25,14 @@
   ],
   "license": "Apache-2.0",
   "dependencies": {
-    "@huaweicloud/aishell-dsh-credentials-store": "workspace:*",
-    "@huaweicloud/aishell-dsh-tokenhub": "workspace:*",
-    "@huaweicloud/aishell-dsh-client-credentials": "workspace:*",
-    "@huaweicloud/aishell-dsh-brand": "workspace:*",
-    "@huaweicloud/aishell-dsh-ops-deploy": "workspace:*",
+    "@huaweidevtools/aishell-dsh-credentials-store": "workspace:*",
+    "@huaweidevtools/aishell-dsh-tokenhub": "workspace:*",
+    "@huaweidevtools/aishell-dsh-client-credentials": "workspace:*",
+    "@huaweidevtools/aishell-dsh-brand": "workspace:*",
+    "@huaweidevtools/aishell-dsh-ops-deploy": "workspace:*",
     "@deepseek-ai/dsh-mcp-client": "0.2.0-rc.1 || 0.2.1-alpha.1 || ^0.2.1"
+  },
+  "scripts": {
+    "prepublishOnly": "node ../../scripts/check-packages.mjs --prepublish --only aishell-base"
   }
 }

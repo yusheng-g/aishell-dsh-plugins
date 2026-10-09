@@ -7,7 +7,7 @@
  * to the client-modules scanner and its browser bundle (`lib/client.js`)
  * discoverable at `/plugins/<id>/client.js`.
  *
- * @module @huaweicloud/aishell-dsh-brand
+ * @module @huaweidevtools/aishell-dsh-brand
  */
 
 import type { Context } from '@deepseek-ai/cordis'

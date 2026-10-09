@@ -5,7 +5,7 @@
  * report the same thing, and a colour or path change in one must not leave the
  * other behind.
  *
- * @module @huaweicloud/aishell-dsh-client-credentials/client/huawei-mark
+ * @module @huaweidevtools/aishell-dsh-client-credentials/client/huawei-mark
  */
 
 /** Huawei logo path (from simple-icons/huawei), drawn in a 24×24 viewBox. */

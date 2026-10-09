@@ -5,7 +5,7 @@
  * mark, plus a "Powered by deepseek-harness" label in the sidebar footer.
  * Replaces the default DeepSeek fish mark with the AI Shell icon/logo.
  *
- * @module @huaweicloud/aishell-dsh-brand/client
+ * @module @huaweidevtools/aishell-dsh-brand/client
  */
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'

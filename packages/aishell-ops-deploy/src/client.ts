@@ -47,7 +47,7 @@
  * so naming, schema projection, and image handling match the official
  * connector exactly.
  *
- * @module @huaweicloud/aishell-dsh-ops-deploy/client
+ * @module @huaweidevtools/aishell-dsh-ops-deploy/client
  */
 
 import {

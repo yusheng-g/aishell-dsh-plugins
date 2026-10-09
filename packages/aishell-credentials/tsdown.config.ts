@@ -23,7 +23,7 @@ const PLATFORM_EXTERNALS = [
 const isExternal = (s: string): boolean =>
   PLATFORM_EXTERNALS.some(p => s === p || s.startsWith(p + '/'))
 
-const BANNER = `window.__ModuleLoader__.load({ id: "@huaweicloud/aishell-dsh-client-credentials", factory: (require) => {`
+const BANNER = `window.__ModuleLoader__.load({ id: "@huaweidevtools/aishell-dsh-client-credentials", factory: (require) => {`
 const FOOTER = 'return module.exports; } });'
 const INTRO = 'var module = { exports: {} }; var exports = module.exports;'
 

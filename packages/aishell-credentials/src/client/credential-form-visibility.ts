@@ -20,7 +20,7 @@
  * leaves `lib/client.js` unwritten — DSH then refuses to start. The state here
  * is two variables either way, so the closure costs nothing and cannot trip it.
  *
- * @module @huaweicloud/aishell-dsh-client-credentials/client/credential-form-visibility
+ * @module @huaweidevtools/aishell-dsh-client-credentials/client/credential-form-visibility
  */
 
 import { credentialFormInteraction, type CredentialFormInteraction } from './CredentialFormInteraction.ts'

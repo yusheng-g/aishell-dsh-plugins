@@ -1,11 +1,19 @@
 {
-  "name": "@huaweicloud/aishell-dsh-credentials-store",
+  "name": "@huaweidevtools/aishell-dsh-credentials-store",
   "description": "Credential storage + SDK-HMAC-SHA256 signing for aishell DSH plugins",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.0.1-beta.0",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yusheng-g/aishell-dsh-plugins.git",
+    "directory": "packages/credentials-store"
+  },
   "type": "module",
   "scripts": {
-    "build:bundle": "tsdown"
+    "build:bundle": "tsdown",
+    "prepublishOnly": "node ../../scripts/check-packages.mjs --prepublish --only credentials-store"
   },
   "main": "lib/index.js",
   "types": "lib/index.d.ts",

@@ -24,7 +24,7 @@
  * Install a stub through the package's own seam — the one that works:
  *
  * ```ts
- * import { __setKeyringModule } from '@huaweicloud/aishell-dsh-credentials-store'
+ * import { __setKeyringModule } from '@huaweidevtools/aishell-dsh-credentials-store'
  *
  * class MockEntry {
  *   constructor(private readonly service: string, private readonly account: string) {}
@@ -57,7 +57,7 @@ import {
   KeyringBackend,
   __setKeyringModule,
   createCredentialsStore,
-} from '@huaweicloud/aishell-dsh-credentials-store'
+} from '@huaweidevtools/aishell-dsh-credentials-store'
 
 /** Set this to let a run touch the real machine. Anything else keeps the seal. */
 export const ALLOW_ENV = 'AISHELL_TEST_ALLOW_REAL_MACHINE_STATE'
@@ -71,7 +71,7 @@ function sealedMessage(service: string, account: string): string {
     `Refusing to touch the real OS keyring from a test (service="${service}", account="${account}").`,
     '',
     'Give the test its own keyring instead:',
-    "  import { __setKeyringModule } from '@huaweicloud/aishell-dsh-credentials-store'",
+    "  import { __setKeyringModule } from '@huaweidevtools/aishell-dsh-credentials-store'",
     '  __setKeyringModule({ Entry: MockEntry })',
     '',
     'If the test is genuinely about real storage, opt out for that run:',

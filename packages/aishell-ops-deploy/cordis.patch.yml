@@ -12,4 +12,4 @@
 # keep the dist-tag in step with MCP_SERVER_TAG in src/index.ts.
 - insert:
     - id: aishell-ops-deploy
-      name: '@huaweicloud/aishell-dsh-ops-deploy'
+      name: '@huaweidevtools/aishell-dsh-ops-deploy'

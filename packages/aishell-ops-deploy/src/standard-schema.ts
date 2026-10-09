@@ -11,7 +11,7 @@
  * Extracted when a second bridge (`credential.ts`) needed it: two private
  * copies of the same shape is how the two drift apart.
  *
- * @module @huaweicloud/aishell-dsh-ops-deploy/standard-schema
+ * @module @huaweidevtools/aishell-dsh-ops-deploy/standard-schema
  */
 
 /** One issue from a Standard Schema validation. */

@@ -1,7 +1,7 @@
 /**
  * OpenAI-compatible chat-completions wire format (text-only).
  *
- * @module @huaweicloud/aishell-dsh-tokenhub/types
+ * @module @huaweidevtools/aishell-dsh-tokenhub/types
  */
 
 /** Request body for `POST {baseURL}/chat/completions`. */

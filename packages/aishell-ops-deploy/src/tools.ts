@@ -8,7 +8,7 @@
  * what the official connector would produce for the same server, or history and
  * prompts that mention a tool by name would stop resolving.
  *
- * @module @huaweicloud/aishell-dsh-ops-deploy/tools
+ * @module @huaweidevtools/aishell-dsh-ops-deploy/tools
  */
 
 import { createHash } from 'node:crypto'

@@ -22,7 +22,7 @@
  * and folding them into a 200 would only make the caller check a flag to learn
  * what the status code already said.
  *
- * @module @huaweicloud/aishell-dsh-ops-deploy/credential-route
+ * @module @huaweidevtools/aishell-dsh-ops-deploy/credential-route
  */
 
 import { resetCredentials, type CredentialResetResult } from './credential.ts'

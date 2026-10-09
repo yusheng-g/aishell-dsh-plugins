@@ -18,7 +18,7 @@
  * The paragraph that follows each is the contract the Host half implements; it
  * is stated here because this file is now where both sides read it.
  *
- * @module @huaweicloud/aishell-dsh-client-credentials/client/credential-status
+ * @module @huaweidevtools/aishell-dsh-client-credentials/client/credential-status
  */
 
 /** Credential presence descriptor (values never cross the wire). */

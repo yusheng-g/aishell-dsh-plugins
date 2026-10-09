@@ -1,4 +1,4 @@
-# @huaweicloud/aishell-dsh-credentials-store
+# @huaweidevtools/aishell-dsh-credentials-store
 
 Credential storage abstraction for aishell DSH plugins. Upper layers call `createCredentialsStore()` and receive a `CredentialsStore` — they never learn which backend is serving. The factory probes backends in priority order and returns the first that answers.
 
@@ -17,7 +17,7 @@ When the OS keyring is unavailable (headless Linux without D-Bus, keychain locke
 ## Usage
 
 ```typescript
-import { createCredentialsStore } from '@huaweicloud/aishell-dsh-credentials-store'
+import { createCredentialsStore } from '@huaweidevtools/aishell-dsh-credentials-store'
 
 const store = createCredentialsStore()          // probes keyring → fingerprint → memory
 store.set('HW_ACCESS_KEY', 'LTAIxxxx')          // durable if keyring or fingerprint is up

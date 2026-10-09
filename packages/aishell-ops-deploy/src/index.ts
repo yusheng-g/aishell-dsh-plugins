@@ -30,14 +30,14 @@
  * `Server.getClientCapabilities()` and answers `server not initialized` on
  * that era. Move to `latest` once the release line catches up.
  *
- * @module @huaweicloud/aishell-dsh-ops-deploy
+ * @module @huaweidevtools/aishell-dsh-ops-deploy
  */
 
 import type { Context } from '@deepseek-ai/cordis'
 // Type-only: pulls the ctx.connection merge (the authenticated fetch registry).
 import type {} from '@deepseek-ai/dsh-client-connection'
-import type { CredentialsStore } from '@huaweicloud/aishell-dsh-credentials-store'
-import { createCredentialsStore } from '@huaweicloud/aishell-dsh-credentials-store'
+import type { CredentialsStore } from '@huaweidevtools/aishell-dsh-credentials-store'
+import { createCredentialsStore } from '@huaweidevtools/aishell-dsh-credentials-store'
 import { CredentialClient, type HostCredentials } from './client.ts'
 import { syncTools, type ToolDisposers } from './tools.ts'
 import { createPermissionRoutes, PERMISSION_PATH } from './permission-route.ts'

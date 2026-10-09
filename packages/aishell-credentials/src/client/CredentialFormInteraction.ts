@@ -12,7 +12,7 @@
  * promise — the answer travels over the ordinary credential route, so there is
  * nothing here for the browser to resolve.
  *
- * @module @huaweicloud/aishell-dsh-client-credentials/client/CredentialFormInteraction
+ * @module @huaweidevtools/aishell-dsh-client-credentials/client/CredentialFormInteraction
  */
 
 // Type-only: `SessionId` is a branded string, and the brand exists to stop

@@ -24,7 +24,7 @@
  * the width each surface affords, which is why the hero chip clamps the
  * account name with `maxWidth` instead of letting it run to the row's edge.
  *
- * @module @huaweicloud/aishell-dsh-client-credentials/client/AishellHeroChip
+ * @module @huaweidevtools/aishell-dsh-client-credentials/client/AishellHeroChip
  */
 
 import { type ReactNode } from 'react'

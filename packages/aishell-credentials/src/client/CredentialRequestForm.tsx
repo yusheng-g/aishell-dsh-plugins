@@ -22,7 +22,7 @@
  * whole reason this form exists instead of reusing the question composer, whose
  * free-text field is a plain `<textarea>`.
  *
- * @module @huaweicloud/aishell-dsh-client-credentials/client/CredentialRequestForm
+ * @module @huaweidevtools/aishell-dsh-client-credentials/client/CredentialRequestForm
  */
 
 import { useState, type ReactNode } from 'react'

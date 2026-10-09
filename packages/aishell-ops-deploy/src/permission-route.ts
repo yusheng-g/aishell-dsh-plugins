@@ -18,7 +18,7 @@
  * unreachable server is a state the user should see ("the switch did not
  * take"), not a transport error the browser half has to special-case.
  *
- * @module @huaweicloud/aishell-dsh-ops-deploy/permission-route
+ * @module @huaweidevtools/aishell-dsh-ops-deploy/permission-route
  */
 
 import {

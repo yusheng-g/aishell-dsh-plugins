@@ -347,7 +347,7 @@ type SettingsPathOpView =
 ```yaml
 # ~/.dsh/profiles/<name>/cordis.patch.yml
 - id: aishell-client-credentials        # ← 这个就是 ns
-  name: "@huaweicloud/aishell-dsh-client-credentials"
+  name: "@huaweidevtools/aishell-dsh-client-credentials"
   config:
     credentialsStored: true
 ```
@@ -651,7 +651,7 @@ profile 文档是**唯一可写层**；被 home patch 或 CLI 覆盖时写入会
 
 ```js
 window.__ModuleLoader__.load({
-  id: "@huaweicloud/aishell-dsh-client-credentials",
+  id: "@huaweidevtools/aishell-dsh-client-credentials",
   factory: (require) => {
     var module = { exports: {} }; var exports = module.exports;
     // ... 打包后的代码 ...
@@ -663,7 +663,7 @@ window.__ModuleLoader__.load({
 用 tsdown 实现（本仓库 `packages/aishell-credentials/tsdown.config.ts`）：
 
 ```ts
-const BANNER = `window.__ModuleLoader__.load({ id: "@huaweicloud/aishell-dsh-client-credentials", factory: (require) => {`
+const BANNER = `window.__ModuleLoader__.load({ id: "@huaweidevtools/aishell-dsh-client-credentials", factory: (require) => {`
 const FOOTER = 'return module.exports; } });'
 const INTRO  = 'var module = { exports: {} }; var exports = module.exports;'
 
@@ -1138,7 +1138,7 @@ warning: N entry did not activate
 - 检查 `lib/` 产物是否真的更新了（`grep` 关键字符串），不要假设构建成功就等于产物变了
 
 `plugin-spec`：DSH 实际加载的是**构建产物**（`lib/client.js`），不是 `src/`。
-profile 里的 `node_modules/@huaweicloud/*` 是符号链接指向工作区，所以构建后
+profile 里的 `node_modules/@huaweidevtools/*` 是符号链接指向工作区，所以构建后
 **文件是新的、但浏览器里跑的还是旧代码**——除非强刷。
 判断方法：F12 → Network → 搜 `client.js` → Response 里 grep 你要的字符串。
 
@@ -1343,7 +1343,7 @@ export function __setKeyringModule(mock: KeyringModule | undefined): void {
 
 ```ts
 // ✅ packages/aishell-tokenhub/tests/gateway.spec.ts —— 正确写法
-import { createCredentialsStore, __setKeyringModule } from '@huaweicloud/aishell-dsh-credentials-store'
+import { createCredentialsStore, __setKeyringModule } from '@huaweidevtools/aishell-dsh-credentials-store'
 
 class MockEntry {
   constructor(private readonly service: string, private readonly account: string) {}
@@ -1365,7 +1365,7 @@ __setKeyringModule({ Entry: MockEntry })
 直接用 `MemoryBackend`，一行 mock 都不需要：
 
 ```ts
-import { MemoryBackend } from '@huaweicloud/aishell-dsh-credentials-store'
+import { MemoryBackend } from '@huaweidevtools/aishell-dsh-credentials-store'
 const routes = createCredentialRoutes({ store: new MemoryBackend(), verify, ... })
 ```
 

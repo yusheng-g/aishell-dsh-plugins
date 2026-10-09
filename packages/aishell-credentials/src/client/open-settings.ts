@@ -11,7 +11,7 @@
  * Shared by both credential chips so they cannot diverge; the hero chip opens
  * Settings from the same affordance the composer chip uses.
  *
- * @module @huaweicloud/aishell-dsh-client-credentials/client/open-settings
+ * @module @huaweidevtools/aishell-dsh-client-credentials/client/open-settings
  */
 
 /** The Settings modal's trigger, identified by slot key and ARIA contract. */

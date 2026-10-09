@@ -1,4 +1,4 @@
-# @huaweicloud/aishell-dsh-tokenhub
+# @huaweidevtools/aishell-dsh-tokenhub
 
 OpenAI-compatible LLM gateway adapter for DSH. Registers the `aishell` provider route on `ctx.llm`, routing model calls through the Huawei Cloud TokenHub gateway with direct AK/SK signing.
 
@@ -34,7 +34,7 @@ No intermediate API-key exchange or config fetch — every request is signed wit
 dsh plugin --profile <name> add link:<repo>/packages/aishell-tokenhub
 
 # Or via the aishell-base bundle (full stack):
-dsh plugin --profile <name> add @huaweicloud/aishell-dsh-base
+dsh plugin --profile <name> add @huaweidevtools/aishell-dsh-base
 ```
 
 ## Config
@@ -52,7 +52,7 @@ dsh plugin --profile <name> add @huaweicloud/aishell-dsh-base
 
 ```sh
 node --input-type=module -e "
-import { createCredentialsStore } from '@huaweicloud/aishell-dsh-credentials-store';
+import { createCredentialsStore } from '@huaweidevtools/aishell-dsh-credentials-store';
 const s = createCredentialsStore();
 s.set('HW_ACCESS_KEY', 'your-ak');
 s.set('HW_SECRET_KEY', 'your-sk');

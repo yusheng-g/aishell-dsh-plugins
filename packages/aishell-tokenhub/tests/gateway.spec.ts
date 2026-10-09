@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
-import type { CredentialsStore } from '@huaweicloud/aishell-dsh-credentials-store'
+import type { CredentialsStore } from '@huaweidevtools/aishell-dsh-credentials-store'
 
 // In-memory keyring, injected below.
 //
@@ -24,7 +24,7 @@ class MockEntry {
 const fetchMock = vi.fn()
 vi.stubGlobal('fetch', fetchMock)
 
-const { createCredentialsStore, __setKeyringModule } = await import('@huaweicloud/aishell-dsh-credentials-store')
+const { createCredentialsStore, __setKeyringModule } = await import('@huaweidevtools/aishell-dsh-credentials-store')
 const { GatewayAdapter } = await import('../src/adapter.ts')
 
 // Inject before any KeyringBackend is constructed.

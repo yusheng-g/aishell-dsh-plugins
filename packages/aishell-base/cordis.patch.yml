@@ -6,19 +6,19 @@
 # from ../aishell-tokenhub
 - insert:
     - id: aishell-tokenhub
-      name: '@huaweicloud/aishell-dsh-tokenhub'
+      name: '@huaweidevtools/aishell-dsh-tokenhub'
 
 # from ../aishell-credentials
 - insert:
     - id: aishell-client-credentials
-      name: '@huaweicloud/aishell-dsh-client-credentials'
+      name: '@huaweidevtools/aishell-dsh-client-credentials'
 
 # from ../aishell-brand
 - insert:
     - id: aishell-brand
-      name: '@huaweicloud/aishell-dsh-brand'
+      name: '@huaweidevtools/aishell-dsh-brand'
 
 # from ../aishell-ops-deploy
 - insert:
     - id: aishell-ops-deploy
-      name: '@huaweicloud/aishell-dsh-ops-deploy'
+      name: '@huaweidevtools/aishell-dsh-ops-deploy'
