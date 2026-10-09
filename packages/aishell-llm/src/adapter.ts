@@ -1,12 +1,12 @@
 /**
- * TokenHub gateway LLM adapter for aishell.
+ * aishell LLM gateway adapter for DSH.
  *
- * Routes model calls through the Huawei Cloud TokenHub gateway using direct
+ * Routes model calls through the aishell gateway using direct
  * AK/SK signing (SDK-HMAC-SHA256). No intermediate "config fetch" or API-key
  * exchange — every request (chat + model listing) is signed with the user's
  * AK/SK credentials read from the credential store.
  *
- * @module @huaweidevtools/aishell-dsh-tokenhub/adapter
+ * @module @huaweidevtools/aishell-dsh-llm/adapter
  */
 
 import {
@@ -149,7 +149,7 @@ export class GatewayAdapter extends LlmAdapter {
     const creds = this.readCredentials()
     if (!creds) {
       throw new LlmError(
-        'aishell-tokenhub: HW_ACCESS_KEY and HW_SECRET_KEY not found in credential store '
+        'aishell-llm: HW_ACCESS_KEY and HW_SECRET_KEY not found in credential store '
         + '(service "aishell-dsh"); store them first',
         'MISSING_CREDENTIAL',
       )
@@ -195,7 +195,7 @@ export class GatewayAdapter extends LlmAdapter {
     } catch (error: unknown) {
       if (options.signal?.aborted) throw error
       throw new LlmError(
-        `aishell-tokenhub: request failed: ${error instanceof Error ? error.message : String(error)}`,
+        `aishell-llm: request failed: ${error instanceof Error ? error.message : String(error)}`,
         'NETWORK_ERROR',
       )
     }
@@ -203,14 +203,14 @@ export class GatewayAdapter extends LlmAdapter {
     if (!response.ok) {
       const text = await response.text().catch(() => '')
       throw new LlmError(
-        `aishell-tokenhub: gateway returned ${response.status}: ${text}`,
+        `aishell-llm: gateway returned ${response.status}: ${text}`,
         'PROVIDER_ERROR',
         { status: response.status },
       )
     }
 
     if (!response.body) {
-      throw new LlmError('aishell-tokenhub: gateway returned no body', 'EMPTY_RESPONSE')
+      throw new LlmError('aishell-llm: gateway returned no body', 'EMPTY_RESPONSE')
     }
 
     yield* translate(parseSse(response.body))

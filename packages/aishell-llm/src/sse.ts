@@ -5,7 +5,7 @@
  * final value so the caller owns final flushing. EOF before `[DONE]` raises
  * `LlmError('STREAM_CLOSED')`.
  *
- * @module @huaweidevtools/aishell-dsh-tokenhub/sse
+ * @module @huaweidevtools/aishell-dsh-llm/sse
  */
 
 import { EventSourceParserStream } from 'eventsource-parser/stream'

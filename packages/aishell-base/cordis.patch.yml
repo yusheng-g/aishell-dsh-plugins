@@ -3,10 +3,10 @@
 # Edit aggregate.yml and rerun `node scripts/aggregate.mjs`.
 # Rows are namespaced aishell-* so the bundle can coexist with standalone installs.
 
-# from ../aishell-tokenhub
+# from ../aishell-llm
 - insert:
-    - id: aishell-tokenhub
-      name: '@huaweidevtools/aishell-dsh-tokenhub'
+    - id: aishell-llm
+      name: '@huaweidevtools/aishell-dsh-llm'
 
 # from ../aishell-credentials
 - insert:

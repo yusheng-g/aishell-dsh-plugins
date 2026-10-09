@@ -1,6 +1,6 @@
 {
-  "name": "@huaweidevtools/aishell-dsh-tokenhub",
-  "description": "TokenHub gateway LLM adapter for aishell — OpenAI-compatible, Huawei Cloud AK/SK auth via credential store",
+  "name": "@huaweidevtools/aishell-dsh-llm",
+  "description": "aishell LLM gateway adapter for DSH — OpenAI-compatible, Huawei Cloud AK/SK auth via credential store",
   "version": "0.0.1-beta.0",
   "publishConfig": {
     "access": "public"
@@ -8,12 +8,12 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/yusheng-g/aishell-dsh-plugins.git",
-    "directory": "packages/aishell-tokenhub"
+    "directory": "packages/aishell-llm"
   },
   "type": "module",
   "scripts": {
     "build:bundle": "tsdown",
-    "prepublishOnly": "node ../../scripts/check-packages.mjs --prepublish --only aishell-tokenhub"
+    "prepublishOnly": "node ../../scripts/check-packages.mjs --prepublish --only aishell-llm"
   },
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",

@@ -1,7 +1,7 @@
 /**
  * Credential storage abstraction for aishell DSH plugins.
  *
- * Upper layers (aishell-tokenhub's adapter, aishell-credentials' host half)
+ * Upper layers (aishell-llm's adapter, aishell-credentials' host half)
  * call {@link createCredentialsStore} and get a {@link CredentialsStore} —
  * they never learn which backend is serving. The factory probes backends in
  * priority order (OS keyring first, process memory last) and returns the

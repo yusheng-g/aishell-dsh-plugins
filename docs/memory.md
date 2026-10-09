@@ -1311,7 +1311,7 @@ function loadKeyring(): KeyringModule {
 于是测试里的 fixture 被写进了**开发者的真实 keyring**：
 
 ```ts
-// 曾经的 packages/aishell-tokenhub/tests/gateway.spec.ts —— 错误写法
+// 曾经的 packages/aishell-llm/tests/gateway.spec.ts —— 错误写法
 vi.mock('@napi-rs/keyring', () => ({ Entry: MockEntry }))   // ← 无效！被忽略
 const keyring = createCredentialsStore({ service: 'aishell-dsh' })
 keyring.set('HW_ACCESS_KEY', 'test-ak')                      // ← 写进了真实 keyring
@@ -1342,7 +1342,7 @@ export function __setKeyringModule(mock: KeyringModule | undefined): void {
 ```
 
 ```ts
-// ✅ packages/aishell-tokenhub/tests/gateway.spec.ts —— 正确写法
+// ✅ packages/aishell-llm/tests/gateway.spec.ts —— 正确写法
 import { createCredentialsStore, __setKeyringModule } from '@huaweidevtools/aishell-dsh-credentials-store'
 
 class MockEntry {

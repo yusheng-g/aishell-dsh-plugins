@@ -4,13 +4,13 @@
 #   with standalone installs of the same package).
 # deps: child packages written into this package's dependencies as workspace:*.
 patchFrom:
-  - ../aishell-tokenhub
+  - ../aishell-llm
   - ../aishell-credentials
   - ../aishell-brand
   - ../aishell-ops-deploy
 deps:
   - ../credentials-store
-  - ../aishell-tokenhub
+  - ../aishell-llm
   - ../aishell-credentials
   - ../aishell-brand
   - ../aishell-ops-deploy

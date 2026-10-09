@@ -62,7 +62,7 @@ function sdkTimestamp(): string {
  *
  * @param method - HTTP method (GET, POST, ...).
  * @param host - Host component of the request URL (e.g. `api.aishell.openbuildlab.com`).
- * @param path - Path component of the request URL (e.g. `/open-api-public/v1/tokenhub-configs`).
+ * @param path - Path component of the request URL (e.g. `/chat/completions`).
  * @param query - Query parameters as a key-value map.
  * @param body - Request body (stringified for hashing; empty string for GET).
  * @param credentials - AK/SK and optional SecurityToken.

@@ -78,7 +78,7 @@ const MCP_SERVER_TAG = 'beta'
 /** Namespace this server's tools are registered under: `mcp__<serverName>__<tool>`. */
 const SERVER_NAME = 'huaweicloud-ops-deploy'
 
-/** Credential-store account names — shared with aishell-tokenhub / aishell-credentials. */
+/** Credential-store account names — shared with aishell-llm / aishell-credentials. */
 const AK_ACCOUNT = 'HW_ACCESS_KEY'
 const SK_ACCOUNT = 'HW_SECRET_KEY'
 const TOKEN_ACCOUNT = 'HW_SECURITY_TOKEN'
@@ -114,7 +114,7 @@ export const inject = ['tools', 'connection']
 /**
  * Read the current credentials from the store.
  *
- * AK and SK are read as a pair (matching aishell-tokenhub /
+ * AK and SK are read as a pair (matching aishell-llm /
  * aishell-credentials): missing either means no credentials, so the server is
  * never offered half a pair. The SecurityToken is optional.
  *

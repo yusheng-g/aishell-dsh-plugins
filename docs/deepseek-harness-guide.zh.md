@@ -1481,12 +1481,12 @@ DSH 的 `cordis.patch.yml` 支持一个 profile 聚合多个插件包。dsh-web 
 
 ```yaml
 patchFrom:          # 子包目录,其 cordis.patch.yml insert 行被汇总
-  - ../aishell-tokenhub
+  - ../aishell-llm
   - ../aishell-credentials
   - ../aishell-brand
 deps:               # 子包目录,写进 package.json dependencies 为 workspace:*
   - ../credentials-store
-  - ../aishell-tokenhub
+  - ../aishell-llm
   - ../aishell-credentials
   - ../aishell-brand
 ```
@@ -1500,10 +1500,10 @@ deps:               # 子包目录,写进 package.json dependencies 为 workspac
 
 ```yaml
 # AUTO-GENERATED — do not edit
-# from ../aishell-tokenhub
+# from ../aishell-llm
 - insert:
-    - id: aishell-tokenhub
-      name: '@huaweidevtools/aishell-dsh-tokenhub'
+    - id: aishell-llm
+      name: '@huaweidevtools/aishell-dsh-llm'
 # from ../aishell-credentials
 - insert:
     - id: aishell-client-credentials
@@ -1515,7 +1515,7 @@ deps:               # 子包目录,写进 package.json dependencies 为 workspac
 每个功能包有自己的 `cordis.patch.yml`(单行 insert),可被 `dsh plugin add` 单独安装:
 
 ```sh
-dsh plugin --profile <name> add link:<repo>/packages/aishell-tokenhub
+dsh plugin --profile <name> add link:<repo>/packages/aishell-llm
 ```
 
 聚合包 `aishell-base` 一键全套:

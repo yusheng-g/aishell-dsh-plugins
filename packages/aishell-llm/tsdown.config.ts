@@ -1,6 +1,6 @@
 import { defineConfig } from 'tsdown'
 
-/** Build the TokenHub gateway host plugin: ESM, Node platform, with type declarations. */
+/** Build the aishell LLM gateway plugin: ESM, Node platform, with type declarations. */
 export default defineConfig({
   entry: ['src/index.ts'],
   outDir: 'lib',

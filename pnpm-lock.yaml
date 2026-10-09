@@ -59,9 +59,9 @@ importers:
       '@huaweidevtools/aishell-dsh-ops-deploy':
         specifier: workspace:*
         version: link:../aishell-ops-deploy
-      '@huaweidevtools/aishell-dsh-tokenhub':
+      '@huaweidevtools/aishell-dsh-llm':
         specifier: workspace:*
-        version: link:../aishell-tokenhub
+        version: link:../aishell-llm
 
   packages/aishell-brand:
     devDependencies:
@@ -185,7 +185,7 @@ importers:
         specifier: ^5.7.0
         version: 5.9.3
 
-  packages/aishell-tokenhub:
+  packages/aishell-llm:
     dependencies:
       '@huaweidevtools/aishell-dsh-credentials-store':
         specifier: workspace:*

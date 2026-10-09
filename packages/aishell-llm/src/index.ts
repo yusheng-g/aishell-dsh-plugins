@@ -1,8 +1,8 @@
 /**
- * aishell TokenHub gateway adapter plugin.
+ * aishell LLM gateway adapter plugin.
  *
  * Registers the `aishell` provider route on `ctx.llm`, routing model calls
- * through the TokenHub gateway. Every request is signed directly with the
+ * through the aishell gateway. Every request is signed directly with the
  * user's AK/SK (SDK-HMAC-SHA256) — no intermediate API-key exchange. AK/SK
  * are read from the credential store (OS keyring with memory fallback) via
  * `createCredentialsStore`.
@@ -10,7 +10,7 @@
  * Credential management (settings namespace + watch → store transfer) lives
  * in `aishell-credentials`; this plugin only consumes the stored credentials.
  *
- * @module @huaweidevtools/aishell-dsh-tokenhub
+ * @module @huaweidevtools/aishell-dsh-llm
  */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -30,7 +30,7 @@ export interface Config {
 /** Default chat API base URL. */
 const DEFAULT_BASE_URL = 'https://api.aishell.openbuildlab.com'
 
-export const name = 'aishell-tokenhub'
+export const name = 'aishell-llm'
 export const inject = ['llm']
 
 /** The provider route this plugin owns. */

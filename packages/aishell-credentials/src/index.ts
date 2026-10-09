@@ -14,7 +14,7 @@
  * the settings document, where the browser half reads them for the composer
  * chip and the settings section.
  *
- * This plugin owns credential management; `aishell-tokenhub` only consumes the
+ * This plugin owns credential management; `aishell-llm` only consumes the
  * stored credentials.
  *
  * @module @huaweidevtools/aishell-dsh-client-credentials

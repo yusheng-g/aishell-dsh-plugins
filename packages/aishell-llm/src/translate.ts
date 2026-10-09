@@ -5,7 +5,7 @@
  * and usage are deferred until `[DONE]`, covering both finish-attached and
  * trailing usage-only shapes.
  *
- * @module @huaweidevtools/aishell-dsh-tokenhub/translate
+ * @module @huaweidevtools/aishell-dsh-llm/translate
  */
 
 import { brandString } from '@deepseek-ai/dsh-brand'

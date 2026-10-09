@@ -46,7 +46,7 @@ dsh plugin --profile <name> add @huaweidevtools/aishell-dsh-base
 |---|---|---|---|
 | `command` | `string?` | `npx` | Command that launches the MCP server. |
 | `args` | `string[]?` | `['-y', '@huaweidevtools/mcp-huaweicloud-ops-deploy']` | Args for the launch command. |
-| `keyringService` | `string?` | `aishell-dsh` | Credential store service name (shared with tokenhub/credentials). |
+| `keyringService` | `string?` | `aishell-dsh` | Credential store service name (shared with aishell-llm/credentials). |
 | `defaultRegion` | `string?` | `cn-north-4` | Region used when no credential value supplies one. |
 
 ## Storing credentials

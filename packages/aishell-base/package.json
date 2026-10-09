@@ -26,7 +26,7 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@huaweidevtools/aishell-dsh-credentials-store": "workspace:*",
-    "@huaweidevtools/aishell-dsh-tokenhub": "workspace:*",
+    "@huaweidevtools/aishell-dsh-llm": "workspace:*",
     "@huaweidevtools/aishell-dsh-client-credentials": "workspace:*",
     "@huaweidevtools/aishell-dsh-brand": "workspace:*",
     "@huaweidevtools/aishell-dsh-ops-deploy": "workspace:*",
