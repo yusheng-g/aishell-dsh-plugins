@@ -1287,6 +1287,30 @@ KeyringBackend（OS keyring，跨进程持久）
 
 API 是**同步**的：`get` / `set` / `delete` / `has`。默认 service 名 `'aishell-dsh'`。
 
+**写失败降级（FailoverStore）**：构造期探测只能发现"读不通"（`getPassword`
+抛错），发现不了"读得通但写不进"。实测（隔离 D-Bus 会话）：
+
+| secret service 状态 | 读探测 | 写入 |
+|---|---|---|
+| 无服务 / 无默认集合 / 别名指向坏文件 | null，约 5ms | ~5ms 抛 `no result found` |
+| default 别名指向**锁定**集合（真实桌面） | null | **弹系统解锁框，阻塞至用户响应**；取消后抛 `unlock prompt was dismissed` |
+
+所以 keyring 通过构造探测后会被包进 `FailoverStore`：首次 `set`/`delete`
+失败（锁定钥匙环对**两者**都抛错，且保存路由先 delete 后 set）即**粘性**降级
+到 FingerprintBackend，本进程内不再碰 keyring；读在降级前读穿透（keyring
+先、fallback 后），keyring 写成功后会清掉 fallback 里同账号的旧副本。
+**不要**改成"构造时真写入探测"——锁定态会每次启动弹解锁框。
+
+真实机器排查命令：`ls ~/.local/share/keyrings/`；`default` 文件内容即别名
+指向的集合名，指向的 `.keyring` 若是明文 ASCII（`keyring\n(name=...)`）即
+损坏，libsecret 无法加载该集合，症状就是写入报 `no result found`。
+修复：备份后把 `default` 别名文件改指有效集合（如 `default`），损坏文件
+改名隔离（`.corrupt-<date>` 后缀），`pkill gnome-keyring-daemon` 让 D-Bus
+重新激活以重载别名。注意重启后的 daemon 里集合是**锁定**态——无 PAM
+自动解锁的 WSL/无头环境，弹框只在有 `DISPLAY` 的 daemon 下出现；
+`gnome-keyring-daemon --daemonize --components=secrets --unlock` 从 stdin
+读密码可无头解锁（密码正确时静默成功）。
+
 ---
 
 ## 15. 测试绝不能碰真实环境

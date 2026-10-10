@@ -26,7 +26,7 @@ class MockEntry {
   }
 }
 
-const { createCredentialsStore, KeyringBackend, FingerprintBackend, MemoryBackend, __setKeyringModule } = await import('../src/index.ts')
+const { createCredentialsStore, KeyringBackend, FailoverStore, FingerprintBackend, MemoryBackend, __setKeyringModule } = await import('../src/index.ts')
 
 // Inject the mock before any KeyringBackend is constructed.
 __setKeyringModule({ Entry: MockEntry })
@@ -36,16 +36,139 @@ describe('createCredentialsStore — backend selection', () => {
     store.clear()
   })
 
-  it('returns a KeyringBackend when the OS keyring is reachable', () => {
+  it('returns a keyring-backed FailoverStore when the OS keyring is reachable', () => {
     const s = createCredentialsStore()
-    expect(s).toBeInstanceOf(KeyringBackend)
+    expect(s).toBeInstanceOf(FailoverStore)
+    // The primary inside the wrapper is a KeyringBackend — the reachable case
+    // must still prefer the OS keyring, now behind the write-failover wrapper.
+    expect(s.set('K', 'v')).toBeUndefined()
+    expect(store.get('aishell-dsh:K')).toBe('v')
+    expect(s.get('K')).toBe('v')
   })
 
-  it('falls back to MemoryBackend when KeyringBackend construction throws', () => {
+  it('falls back to FingerprintBackend when KeyringBackend construction throws', () => {
+    __setKeyringModule({
+      Entry: class {
+        constructor() { throw new Error('no secret service') }
+      },
+    })
+    try {
+      const s = createCredentialsStore()
+      expect(s).toBeInstanceOf(FingerprintBackend)
+    } finally {
+      __setKeyringModule({ Entry: MockEntry })
+    }
+  })
+})
+
+describe('FailoverStore — keyring write failure (locked collection)', () => {
+  /** Mock that reads fine but rejects every write — the locked-keyring shape. */
+  let writeFails: boolean
+
+  class LockMockEntry {
+    constructor(
+      private readonly service: string,
+      private readonly account: string,
+    ) {}
+
+    private key(): string {
+      return `${this.service}:${this.account}`
+    }
+
+    setPassword(value: string): void {
+      if (writeFails) {
+        throw new Error("Couldn't access platform storage: Secret Service: no result found")
+      }
+      store.set(this.key(), value)
+    }
+
+    getPassword(): string | null {
+      return store.get(this.key()) ?? null
+    }
+
+    deletePassword(): void {
+      if (writeFails) throw new Error('no result found')
+      store.delete(this.key())
+    }
+  }
+
+  beforeEach(() => {
+    store.clear()
+    writeFails = true
+    __setKeyringModule({ Entry: LockMockEntry })
+  })
+
+  afterEach(() => {
+    __setKeyringModule({ Entry: MockEntry })
+  })
+
+  it('reads through the keyring (locked reads null) — the construction probe passes', () => {
     const s = createCredentialsStore()
-    // The mock keyring is always reachable, so we get KeyringBackend here;
-    // the fallback path is exercised by the memory-backend suite below.
-    expect(s).toBeInstanceOf(KeyringBackend)
+    expect(s).toBeInstanceOf(FailoverStore)
+    expect(s.get('ABSENT')).toBeUndefined()
+  })
+
+  it('fails a locked-keyring write over to the fingerprint backend instead of throwing', () => {
+    const s = createCredentialsStore()
+    expect(() => s.set('HW_ACCESS_KEY', 'LTAIxxxx')).not.toThrow()
+    // Landed in the fingerprint backend (sandboxed dir), not the keyring.
+    expect(store.get('aishell-dsh:HW_ACCESS_KEY')).toBeUndefined()
+    expect(s.get('HW_ACCESS_KEY')).toBe('LTAIxxxx')
+    expect(s.has('HW_ACCESS_KEY')).toBe(true)
+  })
+
+  it('sticky failover: a later write does not hit the failing keyring again', () => {
+    const s = createCredentialsStore()
+    s.set('A', '1')
+    // Keyring unlock mid-session: writes would now succeed — but failover is
+    // sticky, so the value still goes to the fingerprint backend.
+    writeFails = false
+    s.set('B', '2')
+    expect(store.get('aishell-dsh:B')).toBeUndefined()
+    expect(s.get('B')).toBe('2')
+  })
+
+  it('delete clears both sides after failover', () => {
+    const s = createCredentialsStore()
+    s.set('A', '1')
+    s.delete('A')
+    expect(s.get('A')).toBeUndefined()
+    expect(s.has('A')).toBe(false)
+  })
+
+  it('read-through sees a credential a previous session stored via failover', () => {
+    // Session 1: keyring locked, save fails over to the fingerprint file.
+    const s1 = createCredentialsStore()
+    s1.set('HW_ACCESS_KEY', 'from-failover')
+    // Session 2: fresh process, keyring still locked-but-readable.
+    writeFails = true
+    const s2 = createCredentialsStore()
+    expect(s2.get('HW_ACCESS_KEY')).toBe('from-failover')
+    expect(s2.has('HW_ACCESS_KEY')).toBe(true)
+  })
+
+  it('a locked-keyring delete (save route deletes first) fails over instead of throwing', () => {
+    const s = createCredentialsStore()
+    // The save route's shape: delete the old set, then write the new one.
+    expect(() => s.delete('HW_ACCESS_KEY')).not.toThrow()
+    expect(() => s.set('HW_ACCESS_KEY', 'new-ak')).not.toThrow()
+    expect(s.get('HW_ACCESS_KEY')).toBe('new-ak')
+    // Delete tripped the failover, so the write never touched the keyring.
+    expect(store.get('aishell-dsh:HW_ACCESS_KEY')).toBeUndefined()
+  })
+
+  it('a successful keyring write purges the fallback copy of that account', () => {
+    const s1 = createCredentialsStore()
+    s1.set('A', 'failover-value')
+    // Session 2: keyring now writable; the same account is stored directly.
+    writeFails = false
+    const s2 = createCredentialsStore()
+    s2.set('A', 'keyring-value')
+    // The stale failover copy is gone, so a later keyring miss reads absent
+    // rather than resurfacing the old value.
+    expect(s2.get('A')).toBe('keyring-value')
+    store.clear()
+    expect(s2.get('A')).toBeUndefined()
   })
 })
 
