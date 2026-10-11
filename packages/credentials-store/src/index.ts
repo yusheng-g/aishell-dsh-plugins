@@ -6,7 +6,8 @@
  * they never learn which backend is serving. The factory probes backends in
  * priority order (OS keyring first, process memory last) and returns the
  * first that answers. New backends (fingerprint + encrypted file, etc.) slot
- * into the chain without touching callers.
+ * into the chain without touching callers. A keyring that answers the probe
+ * but later rejects writes fails over to the next backend on first failure.
  *
  * This is a tool library, not a DSH plugin — no `dsh.client`, no
  * `cordis.patch.yml`, no `apply`. DSH's own `ctx.credentials` is untouched;
@@ -18,6 +19,7 @@
 import { KeyringBackend } from './backends/keyring.ts'
 import { FingerprintBackend } from './backends/fingerprint.ts'
 import { MemoryBackend } from './backends/memory.ts'
+import { FailoverStore } from './failover.ts'
 
 /** Options shared by every backend / the factory. */
 export interface CredentialsStoreConfig {
@@ -62,15 +64,34 @@ export interface CredentialsStore {
  * last resort). A backend that cannot initialize — no D-Bus secret service
  * on a headless Linux box, keychain locked, etc. — is skipped, not fatal.
  *
+ * A keyring that passes the construction probe but is later found unwritable
+ * (GNOME login keyring locked: reads come back null, writes fail — the probe
+ * cannot see this) is wrapped in a {@link FailoverStore}: its first failed
+ * write fails the whole process over to the fingerprint backend, so saving
+ * credentials works instead of erroring.
+ *
  * @param config - optional service name override.
  * @returns the highest-priority backend that could initialize.
  */
 export function createCredentialsStore(config: CredentialsStoreConfig = {}): CredentialsStore {
-  try {
-    return new KeyringBackend(config)
-  } catch {
-    // OS keyring unavailable — try the fingerprint file backend.
+  const keyring: CredentialsStore | undefined = (() => {
+    try {
+      return new KeyringBackend(config)
+    } catch {
+      // OS keyring unavailable — try the fingerprint file backend.
+      return undefined
+    }
+  })()
+  if (keyring !== undefined) {
+    // FingerprintBackend construction probes machine-id (deriveKey); if that
+    // fails, MemoryBackend closes the chain — createFallback never throws.
+    return new FailoverStore(keyring, { createFallback: () => createFallbackStore(config) })
   }
+  return createFallbackStore(config)
+}
+
+/** Probe the durable-file and memory backends behind the keyring. */
+function createFallbackStore(config: CredentialsStoreConfig): CredentialsStore {
   try {
     return new FingerprintBackend(config)
   } catch {
@@ -82,3 +103,4 @@ export function createCredentialsStore(config: CredentialsStoreConfig = {}): Cre
 export { KeyringBackend, __setKeyringModule } from './backends/keyring.ts'
 export { FingerprintBackend } from './backends/fingerprint.ts'
 export { MemoryBackend } from './backends/memory.ts'
+export { FailoverStore } from './failover.ts'
