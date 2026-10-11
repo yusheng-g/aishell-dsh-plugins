@@ -170,6 +170,97 @@ describe('FailoverStore — keyring write failure (locked collection)', () => {
     store.clear()
     expect(s2.get('A')).toBeUndefined()
   })
+
+  it('a clear while locked does not resurrect the credential once the keyring unlocks', () => {
+    // A previous session stored the credential while the collection was
+    // writable — the keyring holds it, which is the state a lock-then-clear
+    // has to actually remove.
+    writeFails = false
+    new KeyringBackend().set('RESURRECT', 'old-ak')
+    expect(store.get('aishell-dsh:RESURRECT')).toBe('old-ak')
+
+    // The collection locks (a reboot on a machine whose keyring re-locks, or
+    // an alias repointed at another collection). The user clears credentials.
+    writeFails = true
+    const session1 = createCredentialsStore()
+    expect(() => session1.delete('RESURRECT')).not.toThrow()
+    // Reads absent right now, so Settings reports "no credentials" — the
+    // clear looks like it worked.
+    expect(session1.get('RESURRECT')).toBeUndefined()
+
+    // The collection unlocks. A later session must not read back the
+    // credential the clear was supposed to remove.
+    writeFails = false
+    const session2 = createCredentialsStore()
+    expect(session2.get('RESURRECT')).toBeUndefined()
+    expect(session2.has('RESURRECT')).toBe(false)
+  })
+
+  it('a rotation while locked is not reverted by the keyring copy', () => {
+    // The keyring holds the credential to be rotated away from.
+    writeFails = false
+    new KeyringBackend().set('ROTATE', 'old-ak')
+
+    // The collection locks; the user saves a replacement. The save route
+    // deletes the old set first, then writes the new one — so the failing
+    // delete trips the failover and the old keyring entry is never removed.
+    writeFails = true
+    const session1 = createCredentialsStore()
+    session1.delete('ROTATE')
+    session1.set('ROTATE', 'new-ak')
+    expect(session1.get('ROTATE')).toBe('new-ak')
+
+    // The collection unlocks. The next session must sign with the credential
+    // the user saved, not the one it replaced.
+    writeFails = false
+    const session2 = createCredentialsStore()
+    expect(session2.get('ROTATE')).toBe('new-ak')
+  })
+
+  it('a failover write supersedes an older keyring value across sessions', () => {
+    // Same defect as the clear above, without any delete: the keyring holds a
+    // value the user has since replaced. This is what a save does when the
+    // delete that precedes it is what tripped the failover.
+    writeFails = false
+    new KeyringBackend().set('SUPERSEDE', 'old-ak')
+
+    writeFails = true
+    const session1 = createCredentialsStore()
+    session1.set('SUPERSEDE', 'new-ak')
+    expect(session1.get('SUPERSEDE')).toBe('new-ak')
+
+    // The collection unlocks. Read-through must not prefer the keyring copy.
+    writeFails = false
+    const session2 = createCredentialsStore()
+    expect(session2.get('SUPERSEDE')).toBe('new-ak')
+  })
+
+  it('a deleted account does not hide a later healthy keyring credential', () => {
+    // A clear while locked cannot reach the keyring, so the wrapper must
+    // remember the deletion. What it must NOT do is keep that memory once the
+    // account is stored again — a leftover marker would make a perfectly good
+    // keyring credential read as absent.
+    writeFails = false
+    new KeyringBackend().set('REVIVE', 'ak-1')
+
+    // Locked: the clear cannot reach the keyring, so a marker stands in.
+    writeFails = true
+    createCredentialsStore().delete('REVIVE')
+
+    // Unlocked. A plain read must still report it gone — the marker is why.
+    writeFails = false
+    const session2 = createCredentialsStore()
+    expect(session2.get('REVIVE')).toBeUndefined()
+
+    // The user stores the credential again, and this time the keyring takes it.
+    session2.set('REVIVE', 'ak-2')
+    expect(session2.get('REVIVE')).toBe('ak-2')
+
+    // A later session must see it, not the stale deletion.
+    const session3 = createCredentialsStore()
+    expect(session3.get('REVIVE')).toBe('ak-2')
+    expect(session3.has('REVIVE')).toBe(true)
+  })
 })
 
 describe('KeyringBackend — get/set/delete/has', () => {

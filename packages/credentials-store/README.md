@@ -14,6 +14,17 @@ This is a **tool library**, not a DSH plugin — no `dsh.client`, no `cordis.pat
 
 When the OS keyring is unavailable (headless Linux without D-Bus, keychain locked, container), the factory falls back to the fingerprint backend — a machine-fingerprint-bound AES-256-GCM encrypted file at `~/.<service>/credentials.enc`. The encryption key is derived from the machine UUID via scrypt; the ciphertext is useless on a different machine. If the machine UUID is also unavailable, the factory falls back to the in-memory backend so a single DSH session still works.
 
+## Write failover
+
+The construction probe can only detect a keyring that cannot be *read*. A GNOME login keyring whose collection is locked passes the probe — reads answer `null` rather than throwing — and then rejects every write (`Secret Service: no result found`, or a system unlock prompt that blocks until dismissed). So a keyring that passes the probe is wrapped in a `FailoverStore`, which covers the write side:
+
+- The first failed `set`/`delete` fails over, **stickily**, to the fingerprint backend for the life of that store instance. Sticky because a locked collection fails every write; retrying per call would surface the same error — or the same unlock prompt — once per account a save writes. `delete` trips it too, because the save route deletes the old set before writing the new one.
+- **Which copy wins.** A locked collection reports `null` for entries that really exist, so its copy can be arbitrarily stale; once it unlocks, that copy would otherwise outrank the value saved in the meantime — resurrecting a credential the user had rotated or cleared. The two backends cannot be compared by recency, so the fallback is authoritative for any account it has an opinion about: a value there wins (it got there by a failover write, which is newer by definition), a tombstone there means deleted, and otherwise the keyring answers. A failed-over clear writes a tombstone because it has no value to shadow the keyring's copy with.
+- A successful keyring write or delete clears the fallback value *and* the tombstone, handing authority back to the keyring — a leftover tombstone would make a good keyring credential read as absent.
+- Reads before any failure fall through to the fallback after a keyring miss, so a credential stored by a previous session's failover stays visible.
+
+The record lives in the fallback backend — the encrypted file in practice — so it survives the restart the failure mode requires: the keyring is locked *now*, and the read that would resurrect the credential happens in a later session, after it has unlocked. On a machine whose keyring has never failed the fallback has written nothing, and each read pays a sub-millisecond check against an absent file.
+
 ## Usage
 
 ```typescript

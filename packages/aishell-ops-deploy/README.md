@@ -6,52 +6,55 @@ Mounts the [huaweicloud-ops-deploy](https://github.com/huawei-developers/mcp-hua
 
 ```
 aishell-ops-deploy apply()
-  → createCredentialsStore().get(HW_ACCESS_KEY / HW_SECRET_KEY / HW_SECURITY_TOKEN)
-  → assemble env = { HW_REGION_NAME, HW_ACCESS_KEY, HW_SECRET_KEY, HW_SECURITY_TOKEN }
-    (values are resolved strings — no !!js, no process.env)
-  → ctx.loader.create({ name: '@deepseek-ai/dsh-mcp-client', config: { env, ... } })
-    → dsh-mcp-client spawns: npx -y @huaweidevtools/mcp-huaweicloud-ops-deploy
-    → stdio handshake → tools/list (18 tools)
-    → tools registered on ctx.tools (global, all agents)
-    → agent calls terraform_apply / openapi_request / list_existing_resources / ...
+  → launches: npx -y @huaweidevtools/mcp-huaweicloud-ops-deploy@beta
+    (env carries HW_REGION_NAME and the credential scope — never a secret)
+  → MCP handshake → tools/list (18 tools)
+  → tools registered on ctx.tools as mcp__huaweicloud-ops-deploy__<tool>
+  → agent calls terraform_plan / openapi_request / list_existing_resources / ...
+
+per tool call, the plugin's client proxy:
+  → callTool with allowInputRequired (autoFulfill off)
+  → the server asks for credentials via elicitation
+  → the proxy answers from the credential store — no form, no environment
+  → retries with inputResponses; the caller sees one ordinary tool result
 ```
 
-DSH's official `@deepseek-ai/dsh-mcp-client` owns the connection, reconnection, and tool registration — this plugin does no bridging of its own. The MCP server signs requests internally with the AK/SK, so credentials never reach the LLM.
+## Why the plugin owns its own MCP connection
 
-## Why credentials are read in apply(), not via `!!js`
+It does not mount `@deepseek-ai/dsh-mcp-client`. That connector builds its `Client` with `capabilities: {}` and calls `callTool` without `allowInputRequired`, so on a 2026-07-28 connection the server's `auth` tool has no way to ask for credentials and falls back to reading `HW_ACCESS_KEY` from the environment. A stdio child's environment is fixed at spawn, so a credential change could only take effect by killing and re-spawning the server — dropping the connection and briefly unregistering every tool.
 
-The aishell credential store keeps AK/SK in the OS keyring, not in environment variables. A static `cordis.patch.yml` row would express env as `!!js process.env.XXX`, which the Loader evaluates once at activation — a snapshot taken before the keyring is read, racing on plugin activation order. Instead this plugin reads the keyring directly in `apply()` and passes the resolved strings into `ctx.loader.create()`. There is no expression to evaluate and no ordering dependency.
+Instead this plugin runs its own client (`src/client.ts`): it declares the `elicitation` capability, keeps `autoFulfill` off, and fulfils each `elicitation/create` request from the credential store, so a rotated credential applies to the very next call with no restart anywhere. Secrets never enter the child's environment and never reach the model.
 
-## What it does NOT touch
+Tool discovery and registration still go through the MCP SDK's own sync path, reproducing `dsh-mcp-client`'s naming (`src/tools.ts`) — names, schemas, and result projection are identical to what the official connector would produce for the same server.
 
-- `ctx.credentials` — DSH's own credential provider stays `dsh-credentials-local`.
-- Other plugins' tools — dsh-mcp-client only adds the MCP server's tools to `ctx.tools`.
-- The `aishell-credentials` settings schema — region comes from `Config.defaultRegion` (see below); a future enhancement may add region to the settings namespace.
+## The credential form
 
-## Install
+When the server asks for credentials and the store has none, there is nothing to answer with. Rather than returning the bare `input_required` — which the tool layer accepts as a success-shaped result and projects to empty text, making the model retry `auth` forever — the plugin emits `aishell/credential-request`. The credentials package's browser half renders a masked form in the composer; on submit the value goes through the ordinary credential route (IAM verification → keyring), the change is announced, and the waiting tool call resumes. A person who cancels fails the call with a readable message instead.
 
-```sh
-# Standalone (MCP tools only — bring your own credential store):
-dsh plugin --profile <name> add link:<repo>/packages/aishell-ops-deploy
+## Read-only mode
 
-# Or via the aishell-base bundle (full stack — credentials UI included):
-dsh plugin --profile <name> add @huaweidevtools/aishell-dsh-base
-```
-
-`@deepseek-ai/dsh-mcp-client` is pulled in as a shared runtime dependency by the `aishell-base` bundle. For a standalone install, add it to the profile root or a parent bundle so the Loader can resolve the programmatic entry.
+The read-only / read-write switch lives in the MCP server process, not here. The server exposes it as custom MCP request methods (`permission/get_mode`, `permission/set_mode`) rather than tools, so the model can neither see nor set it. The plugin relays it over `api/aishell/permission` for the browser chips, and feeds the current mode into a system-prompt context while read-only, so the model works as a reviewer rather than stopping early. The gate itself is enforced in the server: it refuses `terraform_apply` / `terraform_destroy` and every non-`GET`/`HEAD` API call the read-only registry does not recognise as a query.
 
 ## Config
 
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `command` | `string?` | `npx` | Command that launches the MCP server. |
-| `args` | `string[]?` | `['-y', '@huaweidevtools/mcp-huaweicloud-ops-deploy']` | Args for the launch command. |
+| `args` | `string[]?` | `['-y', '@huaweidevtools/mcp-huaweicloud-ops-deploy@beta']` | Args for the launch command. Overriding this pins the install; keep the dist-tag in step with `MCP_SERVER_TAG`. |
 | `keyringService` | `string?` | `aishell-dsh` | Credential store service name (shared with aishell-llm/credentials). |
-| `defaultRegion` | `string?` | `cn-north-4` | Region used when no credential value supplies one. |
+| `defaultRegion` | `string?` | `cn-north-4` | Region passed to the server as `HW_REGION_NAME`. |
+| `credentialScope` | `string?` | `aishell-dsh` | Credential scope this plugin claims on the server, so DSH's stored credentials stay separate from every other client of the same server on this machine. 1-64 chars of `[a-z0-9_-]`, starting with a letter or digit. |
+| `toolCallTimeoutMs` | `number?` | `60000` | Per-call timeout for MCP tools. |
+
+The row in `cordis.patch.yml` deliberately carries no `config`: overriding `args` there would silently pin the install to whatever the profile spelled, which is how a `latest` build without the 2026-07-28 capability fix once got launched while the plugin code was correct.
+
+## Why the server comes from the `beta` dist-tag
+
+The credential-elicitation path this plugin depends on first shipped on `beta` (0.0.1-beta.4). The `latest` line still probes client capabilities through the deprecated `Server.getClientCapabilities()` and answers `server not initialized` on that era. Move to `latest` once the release line catches up.
 
 ## Storing credentials
 
-**Web UI (recommended):** Install `aishell-credentials` (or the `aishell-base` bundle) — the Settings page gets an "AI Shell" section with AK/SK/SecurityToken input fields. Values are transferred to the credential store.
+**Web UI (recommended):** Install `aishell-credentials` (or the `aishell-base` bundle) — the Settings page gets an "AI Shell" section with AK/SK/SecurityToken input fields, verified against IAM before they reach the store.
 
 **CLI fallback:**
 
@@ -66,13 +69,23 @@ s.set('HW_SECURITY_TOKEN', 'your-token');
 "
 ```
 
-## Credential snapshot & reload
+Credentials are read per elicitation, not snapshotted at startup, so a change takes effect on the next tool call. There is nothing to reload.
 
-The env passed to the MCP subprocess is a snapshot taken when `apply()` runs. AK/SK are read as a pair — if either is missing from the credential store (or the store backend is unreachable), neither is injected and a warning is logged naming the service, so the failure isn't silent. Startup is not blocked (`failOnStartupError` stays off); the MCP server's `auth` tool can still elicit credentials at call time. Store both AK and SK, then reload this plugin for the new credentials to take effect — edit its `cordis.patch.yml` row to trigger DSH's live HMR, or restart the agent. The MCP server re-spawns with the fresh env.
+## What it does NOT touch
 
-## First-run npx download
+- `ctx.credentials` — DSH's own credential provider stays `dsh-credentials-local`.
+- Other plugins' tools — only this server's tools are added to `ctx.tools`.
+- The `aishell-credentials` settings schema — region comes from `Config.defaultRegion`; only non-secret status (`credentialsStored`, `accessKeyIdHint`, `lastError`, the pending-request session) travels through the settings document.
 
-On first use `npx` downloads the MCP server package, which can take a few seconds. `failOnStartupError` is off, so a slow download or a missing `npx` will not block agent startup — the `auth` tool can elicit credentials at call time instead. To skip the download on every start, pre-install the package and point `command`/`args` at the local entry (e.g. `node` + `node_modules/.../dist/index.js`).
+## Install
+
+```sh
+# Standalone (MCP tools only — bring your own credential store):
+dsh plugin --profile <name> add @huaweidevtools/aishell-dsh-ops-deploy
+
+# Or via the aishell-base bundle (full stack — credentials UI included):
+dsh plugin --profile <name> add @huaweidevtools/aishell-dsh-base
+```
 
 ## License
 

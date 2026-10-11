@@ -68,7 +68,10 @@ export interface CredentialsStore {
  * (GNOME login keyring locked: reads come back null, writes fail — the probe
  * cannot see this) is wrapped in a {@link FailoverStore}: its first failed
  * write fails the whole process over to the fingerprint backend, so saving
- * credentials works instead of erroring.
+ * credentials works instead of erroring. The wrapper also records which
+ * accounts the keyring must not answer for, so a credential saved while the
+ * collection was locked is not shadowed by the keyring's stale copy once it
+ * unlocks.
  *
  * @param config - optional service name override.
  * @returns the highest-priority backend that could initialize.

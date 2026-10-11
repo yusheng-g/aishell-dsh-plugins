@@ -1297,9 +1297,56 @@ API 是**同步**的：`get` / `set` / `delete` / `has`。默认 service 名 `'a
 
 所以 keyring 通过构造探测后会被包进 `FailoverStore`：首次 `set`/`delete`
 失败（锁定钥匙环对**两者**都抛错，且保存路由先 delete 后 set）即**粘性**降级
-到 FingerprintBackend，本进程内不再碰 keyring；读在降级前读穿透（keyring
-先、fallback 后），keyring 写成功后会清掉 fallback 里同账号的旧副本。
+到 FingerprintBackend，**该 store 实例**之后不再碰 keyring（不是整个进程——
+一个 DSH 里有三个 store 实例：credentials / llm / ops-deploy 各一个）。
 **不要**改成"构造时真写入探测"——锁定态会每次启动弹解锁框。
+
+**为什么读不能简单地优先 keyring（踩过）**：锁定集合对**存在**的条目也返回
+`null`，所以它的副本可能严重过期却看着像权威。等它解锁，这份旧值会盖过用户
+期间保存的新值——**把用户已经轮换或已清除的凭据复活**，之后每次签名都用那把
+作废的 AK。实测三条序列（`keyring.spec.ts` 已钉住）：锁定态 clear 后解锁 →
+旧值回来；锁定态保存新值后解锁 → 读到旧值；`set` 降级写入后解锁 → 同样读旧值。
+
+两个后端无法比新旧（谁都不记时间戳），所以规则是**fallback 对它有意见的账号
+说了算**：
+
+- fallback 里**有值** → 用它（它在那儿就说明发生过一次降级写入，按定义比
+  keyring 的副本新）。不需要额外记账，值本身就把 primary 遮住了。
+- fallback 里**有删除墓碑** → 视为已删除。降级态的 clear 没有值可以遮 primary，
+  所以写一条显式墓碑；否则那份过期副本会读成"还在"。
+- 两者都没有 → 交给 primary（正常健康路径）。
+
+primary 写/删成功 → 同时清掉 fallback 的值**和**墓碑，权威交还 keyring。
+**墓碑必须和值一起清**：只清值不清墓碑，会让一把好端端存在 keyring 里的凭据
+读成"不存在"（这一条也钉了用例）。
+
+**为什么墓碑必须落盘，不能放内存**：故障是"现在锁着"，而复活的读发生在
+**下一个会话**、钥匙环已解锁之后——进程内的 `Set` 到那时已经没了。墓碑是
+fallback 里 `\u0000aishell:tombstone:<account>` 一条，NUL 前缀不可能和真实账号名
+冲突。代价：健康机器上 fallback 文件不存在，每次读两次亚毫秒 `existsSync`
+未命中；唯一一次性开销是 fallback 改为**首次读**时构造（约 75-97ms，几乎全是
+FingerprintBackend 的 scrypt 探测）。
+
+**真实机器实测（本机：KDE + Wayland + ksecretd）**：`org.freedesktop.secrets`
+由 **ksecretd**（`session-2.scope`）持有，`kwalletd6` 只做
+`org.kde.kwalletd*` 后端，portal 是
+`org.freedesktop.impl.portal.desktop.kwallet`；钱包文件在
+`~/.local/share/kwalletd/{kdewallet.kwl,kdewallet.salt,kdewallet_attributes.json}`；
+`pam_kwallet5.so` 已安装、`PAM_KWALLET5_LOGIN=/run/user/1000/kwallet5.socket`。
+**`~/.local/share/keyrings/` 不存在**——GNOME/libsecret 那套路径和排查命令在
+KDE 上全部不适用，别照抄。
+
+排查 KDE 写入是否真的可用：`ls ~/.local/share/kwalletd/`；
+`busctl --user list | grep -iE 'secret|kwallet'` 看谁持有
+`org.freedesktop.secrets`；`grep -rn kwallet /etc/pam.d/` 看是否自动解锁。
+**密钥环为什么会锁**（决定 failover 会不会被触发）：
+(a) 进程不在桌面会话的 PAM 会话里——ssh、TTY 上 startx、systemd user service、
+容器/WSL、**把服务装成开机自启服务**，都拿不到 PAM 建立的解锁连接；
+(b) PAM 跑了但解锁失败——钱包密码 ≠ 登录密码时静默失败，首次访问弹密码框，
+取消 → `unlock prompt was dismissed`；(c) `DISPLAY`/`XAUTHORITY` 有但
+`DBUS_SESSION_BUS_ADDRESS` 没设 → libsecret 连错总线 → `no result found`。
+**反复填写**不是这一档的症状：那是 fallback 也失败（`$DSH_HOME/credentials`
+不可写）落到 MemoryBackend 才会发生；落到 FingerprintBackend 只需填一次。
 
 真实机器排查命令：`ls ~/.local/share/keyrings/`；`default` 文件内容即别名
 指向的集合名，指向的 `.keyring` 若是明文 ASCII（`keyring\n(name=...)`）即
