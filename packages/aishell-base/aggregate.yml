@@ -8,9 +8,11 @@ patchFrom:
   - ../aishell-credentials
   - ../aishell-brand
   - ../aishell-ops-deploy
+  - ../aishell-huaweicloud-docs
 deps:
   - ../credentials-store
   - ../aishell-llm
   - ../aishell-credentials
   - ../aishell-brand
   - ../aishell-ops-deploy
+  - ../aishell-huaweicloud-docs

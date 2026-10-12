@@ -44,9 +44,6 @@ importers:
       '@deepseek-ai/dsh-base':
         specifier: '>=0.2.0-0 <0.3.0-0'
         version: 0.2.0-rc.1(e08feb65f38bf94942ade8397a38794b)
-      '@deepseek-ai/dsh-mcp-client':
-        specifier: '>=0.2.0-0 <0.3.0-0'
-        version: 0.2.0-rc.1(adf7d7ea6da6ef13214a8d95303347aa)
       '@huaweidevtools/aishell-dsh-brand':
         specifier: workspace:*
         version: link:../aishell-brand
@@ -56,6 +53,9 @@ importers:
       '@huaweidevtools/aishell-dsh-credentials-store':
         specifier: workspace:*
         version: link:../credentials-store
+      '@huaweidevtools/aishell-dsh-huaweicloud-docs':
+        specifier: workspace:*
+        version: link:../aishell-huaweicloud-docs
       '@huaweidevtools/aishell-dsh-llm':
         specifier: workspace:*
         version: link:../aishell-llm
@@ -144,6 +144,21 @@ importers:
       react:
         specifier: ^18.2.0
         version: 18.3.1
+      tsdown:
+        specifier: ^0.10.0
+        version: 0.10.2(typescript@5.9.3)
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+
+  packages/aishell-huaweicloud-docs:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ^4.0.4
+        version: 4.0.4(@deepseek-ai/cordis-plugin-include@1.0.7)(@deepseek-ai/cordis-plugin-loader@1.0.5)
+      '@deepseek-ai/dsh-system-prompt':
+        specifier: '>=0.2.0-0 <0.3.0-0'
+        version: 0.2.0-rc.1(@deepseek-ai/cordis@4.0.4)(@deepseek-ai/dsh-invariants@0.2.0-rc.1(@deepseek-ai/cordis@4.0.4))(@deepseek-ai/dsh-llm@0.2.0-rc.1(@deepseek-ai/cordis@4.0.4))(@deepseek-ai/dsh-scope@0.2.0-rc.1(@deepseek-ai/cordis@4.0.4)(@deepseek-ai/dsh-invariants@0.2.0-rc.1(@deepseek-ai/cordis@4.0.4)))
       tsdown:
         specifier: ^0.10.0
         version: 0.10.2(typescript@5.9.3)

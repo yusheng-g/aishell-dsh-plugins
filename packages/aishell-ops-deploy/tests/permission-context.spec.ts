@@ -102,8 +102,11 @@ describe('registerPermissionPolicyContext — the registration', () => {
     registerPermissionPolicyContext(ctx, () => 'read_only')
 
     expect(registered).toHaveLength(1)
-    expect(registered[0].name).toBe(PERMISSION_CONTEXT_NAME)
-    expect(registered[0].order).toBe(115)
+    // Destructured through a one-element tuple cast: the length was just
+    // asserted, and `noUncheckedIndexedAccess` cannot see that.
+    const [entry] = registered as [typeof registered[number]]
+    expect(entry.name).toBe(PERMISSION_CONTEXT_NAME)
+    expect(entry.order).toBe(115)
     expect(orderQueried).toEqual(['APPROVAL_POLICY'])
   })
 
@@ -116,9 +119,10 @@ describe('registerPermissionPolicyContext — the registration', () => {
 
     registerPermissionPolicyContext(ctx, () => mode)
 
-    expect(registered[0].text()).toBe(READ_ONLY_POLICY)
+    const [entry] = registered as [typeof registered[number]]
+    expect(entry.text()).toBe(READ_ONLY_POLICY)
     mode = 'read_write'
-    expect(registered[0].text()).toBe('')
+    expect(entry.text()).toBe('')
   })
 
   it('does nothing, and does not throw, without the system prompt service', () => {

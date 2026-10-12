@@ -77,7 +77,8 @@ describe('withCredentialFulfilment — store empty', () => {
     const proxy = withCredentialFulfilment(stubInner() as never, () => undefined)
 
     const result = await proxy.callTool({ name: 'auth', arguments: {} })
-    const text = (result.content as Array<{ text: string }>)[0].text
+    const [firstBlock] = result.content as Array<{ text: string }>
+    const text = (firstBlock as { text: string }).text
 
     // The model acts on this text, so it has to say what to do — not merely
     // that something went wrong.
@@ -109,7 +110,7 @@ describe('withCredentialFulfilment — store populated', () => {
     const result = await proxy.callTool({ name: 'auth', arguments: {} })
 
     expect(calls).toHaveLength(2)
-    const retry = calls[1].params as { inputResponses?: Record<string, unknown> }
+    const retry = (calls[1] as { params: { inputResponses?: Record<string, unknown> } }).params
     expect(retry.inputResponses).toMatchObject({
       credentials: {
         action: 'accept',
@@ -131,8 +132,8 @@ describe('withCredentialFulfilment — store populated', () => {
 
     await proxy.callTool({ name: 'auth', arguments: {} })
 
-    const retry = calls[1].params as { inputResponses?: Record<string, { content: unknown }> }
-    expect(retry.inputResponses?.credentials.content).toMatchObject({ security_token: 'STS' })
+    const retry = (calls[1] as { params: { inputResponses?: Record<string, { content: unknown }> } }).params
+    expect(retry.inputResponses?.credentials?.content).toMatchObject({ security_token: 'STS' })
   })
 
   it('passes an ordinary result through untouched', async () => {

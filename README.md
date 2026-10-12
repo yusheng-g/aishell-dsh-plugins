@@ -13,19 +13,18 @@ For the full DSH architecture and plugin authoring reference, see [docs/deepseek
 ```
 aishell-dsh-plugins/
 ├── packages/
-│   └── <group>/           capability group (credentials, llm, shell, commands, ...)
-│       └── <pkg>/          one plugin package
-│           ├── package.json    @huaweidevtools/aishell-dsh-<name>, publishable, type: module
-│           ├── tsconfig.json   extends ../../tsconfig.base.json
-│           ├── src/
-│           │   ├── index.ts    name, inject, apply, Config
-│           │   └── types.ts    Session event / projection key declarations
-│           ├── tests/          *.spec.ts behavior tests
-│           └── README.md       Package API and extension points
+│   └── <pkg>/              one plugin package (flat: packages/*)
+│       ├── package.json    @huaweidevtools/aishell-dsh-<name>, publishable, type: module
+│       ├── tsconfig.json   extends ../../tsconfig.base.json
+│       ├── src/
+│       │   ├── index.ts    name, inject, apply, Config
+│       │   └── types.ts    Session event / projection key declarations
+│       ├── tests/          *.spec.ts behavior tests
+│       └── README.md       Package API and extension points
 ├── docs/                  Developer documentation
-├── scripts/               Repo tooling (commit message verifier)
+├── scripts/               Repo tooling (aggregate, version bump, pack check, commit-msg hook)
 ├── package.json           Root workspace manifest
-├── pnpm-workspace.yaml    Workspace: packages/*/*
+├── pnpm-workspace.yaml    Workspace: packages/*
 ├── tsconfig.base.json     Shared strict TS config
 ├── vitest.config.ts       Test runner config
 ├── lefthook.yml           Git hooks (lint staged, commit-msg)
@@ -41,7 +40,7 @@ aishell-dsh-plugins/
 
 ```sh
 pnpm install          # install dev dependencies
-pnpm run typecheck    # tsc -b (all workspace packages)
+pnpm run typecheck    # tsc -b, then tsc -b packages/*/tsconfig.test.json
 pnpm run test         # vitest run
 pnpm run lint         # oxlint
 pnpm run build        # tsdown bundles, then tsc -b (types), then the aggregate patch
@@ -53,6 +52,30 @@ with `clean: true`, so running it last would delete the `lib/types/` tree that
 `exports[*].types` points there. `scripts/check-packages.mjs` (run in CI) packs
 each package and fails if anything a manifest promises is missing from the
 tarball, which is how that class of defect is caught before publish.
+
+### Typechecking spans two config graphs
+
+`tsc -b` reads the root `tsconfig.json` `references`, and every project in that
+list has `include: ["src"]` — so on its own it never looks at a test file, while
+vitest transpiles without checking types. Each package that has a `tests/`
+directory therefore also carries a `tsconfig.test.json` that extends its own
+config, adds `tests/` to `include`, and sets `noEmit` (it is a checker, not a
+build). `pnpm run typecheck` runs both graphs; turning the second one on
+surfaced 47 real errors across the suites.
+
+Two compiler options in `tsconfig.base.json` are set deliberately and are worth
+knowing before changing either:
+
+- **`target: "es2023"` with `lib: ["ES2024"]`** — syntax and API surface are
+  separate settings. The target is what the toolchain can consume: vite 5's
+  bundled esbuild rejects `es2024` and warns on every file it transforms. The
+  library stays at ES2024 because the code uses `Promise.withResolvers`, and an
+  omitted `lib` does not mean "the target's libraries" — it means the target's
+  `.full` variant, which for `es2024` includes the entire DOM. Leaving it unset
+  let Node-only packages typecheck against `document` and `localStorage`.
+- **No implicit DOM.** A package that needs browser types says so in its own
+  config (`aishell-brand` and `aishell-credentials` list `DOM`); everything else
+  is Node plus the library above.
 
 ## Installing
 
@@ -67,6 +90,23 @@ dsh plugin --profile <name> add @huaweidevtools/aishell-dsh-ops-deploy
 Every plugin package declares its own `cordis.patch.yml` and a matching
 `dsh.bundle` entry, so a package installed on its own is activated by the
 loader rather than landing as an inert dependency.
+
+### Pin the DSH peer while its `latest` tag lags
+
+Every plugin requires `>=0.2.0-0 <0.3.0-0`, but the `latest` dist-tag on
+`@deepseek-ai/dsh-base` and `@deepseek-ai/dsh-mcp-client` still points at
+`0.0.1-rc.1`, which that range excludes. A plain install therefore resolves the
+`aishell-dsh-base` peer to a version it cannot use, and npm reports
+`ERESOLVE overriding peer dependency` for each plugin. The `0.2.x` builds are
+published — only the tag is behind — so name the version once and the warnings
+disappear:
+
+```sh
+npm install @deepseek-ai/dsh-base@0.2.0-rc.2
+```
+
+This is a statement about the upstream tags, not about these packages: nothing
+here needs changing once `latest` catches up.
 
 ## Publishing
 
@@ -98,10 +138,16 @@ Use `--tag beta` while the version is a prerelease, so it does not become
 
 ## Adding a new plugin package
 
-1. Create `packages/<group>/<pkg>/` with `package.json`, `tsconfig.json`, `src/index.ts`.
+1. Create `packages/<pkg>/` with `package.json`, `tsconfig.json`, `src/index.ts`.
 2. Package name: `@huaweidevtools/aishell-dsh-<name>`.
-3. `peerDependencies`: declare the `@deepseek-ai/dsh-*` packages you inject.
-4. Follow the plugin authoring guide: [docs/deepseek-harness-guide.zh.md](docs/deepseek-harness-guide.zh.md) §24.
+3. Add the package to the root `tsconfig.json` `references`, or `tsc -b` skips it and its `lib/types/` never lands in the tarball.
+4. `peerDependencies`: declare the `@deepseek-ai/dsh-*` packages you inject.
+5. To ship it in the base bundle, add the directory to `patchFrom` **and** `deps` in
+   `packages/aishell-base/aggregate.yml`, then run `node scripts/aggregate.mjs`. Both lists
+   are required: `patchFrom` merges the package's `cordis.patch.yml` row into the bundle,
+   `deps` writes it into the bundle's `dependencies` — with only one of the two the row
+   resolves to a package that was never installed.
+6. Follow the plugin authoring guide: [docs/deepseek-harness-guide.zh.md](docs/deepseek-harness-guide.zh.md) §24.
 
 ## DSH version compatibility
 

@@ -22,3 +22,8 @@
 - insert:
     - id: aishell-ops-deploy
       name: '@huaweidevtools/aishell-dsh-ops-deploy'
+
+# from ../aishell-huaweicloud-docs
+- insert:
+    - id: aishell-huaweicloud-docs
+      name: '@huaweidevtools/aishell-dsh-huaweicloud-docs'

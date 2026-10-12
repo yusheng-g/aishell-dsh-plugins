@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { CredentialsStore } from '@huaweidevtools/aishell-dsh-credentials-store'
 
 // In-memory keyring, injected below.
@@ -27,6 +28,9 @@ vi.stubGlobal('fetch', fetchMock)
 const { createCredentialsStore, __setKeyringModule } = await import('@huaweidevtools/aishell-dsh-credentials-store')
 const { GatewayAdapter } = await import('../src/adapter.ts')
 
+/** The adapter's instance type; the destructured class is a value, not a type. */
+type GatewayAdapter = InstanceType<typeof GatewayAdapter>
+
 // Inject before any KeyringBackend is constructed.
 __setKeyringModule({ Entry: MockEntry })
 
@@ -42,7 +46,7 @@ function makeAdapter(opts?: { noCredentials?: boolean }): GatewayAdapter {
 }
 
 /** Build a fake SSE ReadableStream from data payloads. */
-function sseStream(payloads: string[]): ReadableStream<BufferSource> {
+function sseStream(payloads: string[]): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder()
   const chunks = payloads.map(p => `data: ${p}\n\n`).join('')
   return new ReadableStream({
@@ -53,10 +57,20 @@ function sseStream(payloads: string[]): ReadableStream<BufferSource> {
   })
 }
 
+// Built through the framework's own constructor rather than a bare literal.
+// Message ids are branded (`MessageId`) and a user message's source kind is
+// `user`, so `{ id: 'm1', role: 'user', source: { kind: 'human' } }` is not a
+// Message — and `noUncheckedIndexedAccess` plus the brand make that a compile
+// error rather than something to discover at runtime.
 const baseOptions: GenerateOptions = {
   provider: 'aishell',
   model: 'glm-5.2',
-  messages: [{ id: 'm1', role: 'user', source: { kind: 'human' }, content: [{ type: 'text', text: 'hello' }] }],
+  messages: [
+    createUserMessage({
+      source: { kind: 'user' },
+      content: [{ type: 'text', text: 'hello' }],
+    }),
+  ],
 }
 
 describe('GatewayAdapter — providerInfo / resolveModel', () => {
@@ -185,13 +199,13 @@ describe('GatewayAdapter — stream', () => {
   it('throws MISSING_CREDENTIAL when no AK/SK', async () => {
     const emptyKeyring = { get: () => undefined, set: () => {}, delete: () => {}, has: () => false } as unknown as CredentialsStore
     const adapter = new GatewayAdapter({ baseUrl: BASE_URL, keyring: emptyKeyring })
-    await expect(adapter.stream(baseOptions).next()).rejects.toThrow('HW_ACCESS_KEY and HW_SECRET_KEY not found')
+    await expect(adapter.stream(baseOptions)[Symbol.asyncIterator]().next()).rejects.toThrow('HW_ACCESS_KEY and HW_SECRET_KEY not found')
   })
 
   it('throws PROVIDER_ERROR on non-ok response', async () => {
     const adapter = makeAdapter()
     fetchMock.mockResolvedValueOnce({ ok: false, status: 403, text: async () => 'forbidden' })
-    await expect(adapter.stream(baseOptions).next()).rejects.toThrow('gateway returned 403')
+    await expect(adapter.stream(baseOptions)[Symbol.asyncIterator]().next()).rejects.toThrow('gateway returned 403')
   })
 })
 

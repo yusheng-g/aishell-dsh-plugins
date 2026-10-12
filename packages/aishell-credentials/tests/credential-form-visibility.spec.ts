@@ -19,6 +19,17 @@ import type { CredentialFormInteraction } from '../src/client/CredentialFormInte
 
 /** Interactions handed to the publisher, in order. */
 let published: CredentialFormInteraction[] = []
+
+/**
+ * The published interaction at `index`, with the presence check done once.
+ * `noUncheckedIndexedAccess` types every index as possibly undefined; the
+ * tests assert a length first, and this is where that becomes a value.
+ */
+function publishedAt(index: number): CredentialFormInteraction {
+  const [entry] = published.slice(index, index + 1) as [CredentialFormInteraction]
+  expect(entry).toBeDefined()
+  return entry
+}
 /** Withdrawals the publisher's disposers performed, by interaction key. */
 let withdrawn: string[] = []
 
@@ -76,7 +87,7 @@ describe('CredentialFormVisibility — taking the form down', () => {
 
     visibility.sync('')
 
-    expect(withdrawn).toEqual([published[0].key])
+    expect(withdrawn).toEqual([publishedAt(0).key])
     expect(visibility.current()).toBeUndefined()
   })
 
@@ -95,7 +106,7 @@ describe('CredentialFormVisibility — taking the form down', () => {
 
     visibility.sync('sess-2')
 
-    expect(withdrawn).toEqual([published[0].key])
+    expect(withdrawn).toEqual([publishedAt(0).key])
     expect(published).toHaveLength(2)
     expect(visibility.current()?.sessionId).toBe('sess-2')
   })
@@ -107,7 +118,7 @@ describe('CredentialFormVisibility — taking the form down', () => {
 
     visibility.dispose()
 
-    expect(withdrawn).toEqual([published[0].key])
+    expect(withdrawn).toEqual([publishedAt(0).key])
     expect(visibility.current()).toBeUndefined()
   })
 
@@ -119,7 +130,7 @@ describe('CredentialFormVisibility — taking the form down', () => {
     visibility.sync('sess-1')
 
     expect(published).toHaveLength(2)
-    expect(withdrawn).toEqual([published[0].key])
+    expect(withdrawn).toEqual([publishedAt(0).key])
     expect(visibility.current()?.sessionId).toBe('sess-1')
   })
 })

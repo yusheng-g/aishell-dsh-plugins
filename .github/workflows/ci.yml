@@ -20,6 +20,13 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run lint
+      # Two parts. `tsc -b` builds the shipped sources; `typecheck:tests` then
+      # checks `src` and `tests` together through each package's
+      # `tsconfig.test.json`. The second part exists because `tsc -b` reads only
+      # the root tsconfig's `references`, whose projects all `include: ["src"]`
+      # — so before this, no test file was ever typechecked, and vitest strips
+      # types without checking them. Forty-seven real errors were sitting in the
+      # suites when it was first turned on.
       - run: pnpm run typecheck
       - run: pnpm run test:coverage
       # The build runs in CI because nothing else exercises it: it is not typed

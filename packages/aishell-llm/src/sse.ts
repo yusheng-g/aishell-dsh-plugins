@@ -14,7 +14,7 @@ import { LlmError } from '@deepseek-ai/dsh-llm'
 export const DONE = '[DONE]'
 
 export async function* parseSse(
-  stream: ReadableStream<BufferSource>,
+  stream: ReadableStream<Uint8Array>,
 ): AsyncGenerator<string> {
   const events = stream
     .pipeThrough(new TextDecoderStream())
