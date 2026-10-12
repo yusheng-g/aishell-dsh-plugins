@@ -3,6 +3,9 @@
 #   this bundle's patch (row ids namespaced aishell-* so the bundle coexists
 #   with standalone installs of the same package).
 # deps: child packages written into this package's dependencies as workspace:*.
+# override: id-targeted rows whose whole config this layer replaces (rendered
+#   as `- id: <row> / config: {...}`); the value is inline YAML.
+# disable: id-targeted upstream rows switched off in the composed profile.
 patchFrom:
   - ../aishell-llm
   - ../aishell-credentials
@@ -14,3 +17,25 @@ deps:
   - ../aishell-credentials
   - ../aishell-brand
   - ../aishell-ops-deploy
+override:
+  # The official base pins the entry-point default to deepseek-official /
+  # deepseek-flash. AI Shell's only chat route is the aishell gateway, so the
+  # default must select it — otherwise a fresh session routes to a provider
+  # whose adapter this bundle disables (NO_ADAPTER) or whose key the user
+  # never set (MISSING_CREDENTIAL).
+  #
+  # Why a literal id and not "the first model in the catalog": the default is
+  # read synchronously at agent creation, before any credential or network
+  # call can enumerate the gateway's (dynamic) catalog — the harness's own
+  # design ("catalog membership is advisory"). glm-5.3-flash is the gateway's
+  # current catalog entry (verified against GET /models on 2026-10-12); when
+  # the catalog changes, update this one line — the adapter's error for an
+  # unsupported id lists the currently supported models, so the change
+  # announces itself.
+  - agent-default-model: { provider: aishell, model: glm-5.3-flash }
+disable:
+  - deepseek-account
+  - account-controller
+  - ui-settings-account
+  - llm-deepseek
+  - llm-deepseek-account
