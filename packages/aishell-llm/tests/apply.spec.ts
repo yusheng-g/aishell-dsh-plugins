@@ -32,6 +32,13 @@ vi.stubGlobal('fetch', fetchMock)
 
 const { apply, Config, PROVIDER, PROVIDER_DISPLAY_NAME } = await import('../src/index.ts')
 
+/** One fetch-route registration the stubbed connection service recorded. */
+interface FetchRegistration {
+  readonly path: string
+  readonly methods: readonly string[]
+  fetch: () => Promise<Response>
+}
+
 /** One adapter registration the stubbed llm service recorded. */
 interface AdapterRegistration {
   readonly providers: readonly string[]
@@ -41,10 +48,14 @@ interface AdapterRegistration {
 /** One directory registration the stubbed llm service recorded. */
 let directory: LlmConfigurableProvider[] | undefined
 
+/** Fetch routes the stubbed connection service holds, by path. */
+const fetchRoutes = new Map<string, FetchRegistration>()
+
 /** Minimal Context exposing only what apply() touches. */
 function makeCtx(entryId: string | undefined): { ctx: never, registered: AdapterRegistration[] } {
   const registered: AdapterRegistration[] = []
   directory = undefined
+  fetchRoutes.clear()
   const ctx = {
     fiber: entryId === undefined
       ? {}
@@ -59,6 +70,15 @@ function makeCtx(entryId: string | undefined): { ctx: never, registered: Adapter
         return () => { directory = undefined }
       },
     },
+    connection: {
+      fetch: {
+        register: (route: FetchRegistration) => {
+          fetchRoutes.set(route.path, route)
+          return () => { fetchRoutes.delete(route.path) }
+        },
+      },
+    },
+    effect: (fn: () => (() => void) | void) => { fn() },
   }
   return { ctx: ctx as never, registered }
 }
@@ -107,5 +127,32 @@ describe('aishell-llm — apply registrations', () => {
     const resolved = Config({})
     expect(resolved.baseUrl.get()).toBe('https://api.aishell.openbuildlab.com')
     expect(resolved.keyringService.get()).toBeUndefined()
+  })
+
+  it('serves the gateway catalog on the models route', async () => {
+    // The browser half's provider card reads this route; serving the adapter's
+    // own listModels result is what keeps the card and the pickers from
+    // disagreeing about what the gateway carries. The route only answers with
+    // models once the store holds credentials — listModels answers [] without
+    // them (the picker-bearing catalog registers either way), so seed the pair.
+    keyringStore.set('aishell-dsh:HW_ACCESS_KEY', 'test-ak')
+    keyringStore.set('aishell-dsh:HW_SECRET_KEY', 'test-sk')
+    const { ctx } = makeCtx('aishell-llm')
+    apply(ctx, Config({}))
+    const route = fetchRoutes.get('/api/aishell/models')
+    expect(route).toBeDefined()
+    expect(route!.methods).toEqual(['GET'])
+
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ data: [{ id: 'glm-5.3-flash', modalities: ['text'] }] }),
+    })
+    const response = await route!.fetch()
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    const body = await response.json()
+    expect(body).toEqual({
+      credentialsPresent: true,
+      models: [{ id: 'glm-5.3-flash', inputModalities: ['text'] }],
+    })
   })
 })

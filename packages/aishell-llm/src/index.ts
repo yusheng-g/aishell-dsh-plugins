@@ -23,6 +23,9 @@ import z from '@deepseek-ai/schemastery'
 // Type-only: pulls the Fiber.entry merge (the Loader row whose id is this
 // entry's settings namespace).
 import type {} from '@deepseek-ai/cordis-plugin-loader'
+// Type-only: pulls the ctx.connection merge (the authenticated fetch registry
+// the models-catalog route registers on).
+import type {} from '@deepseek-ai/dsh-client-connection'
 import { createCredentialsStore } from '@huaweidevtools/aishell-dsh-credentials-store'
 import { GatewayAdapter } from './adapter.ts'
 
@@ -53,8 +56,42 @@ export const Config = z.object({
   keyringService: z.string().volatile(),
 })
 
+/** Route the Models-page card reads the live gateway catalog from. */
+const MODELS_PATH = '/api/aishell/models'
+
+/**
+ * The catalog the route answers with: the gateway's `/models` entries, mapped
+ * to the display shape the browser card renders, plus the credential state
+ * that decides which of the two postures the card shows. Detached plain data —
+ * no secret rides on it, ever (presence flags only).
+ */
+export interface ModelsRouteBody {
+  readonly credentialsPresent: boolean
+  readonly models: ReadonlyArray<{
+    readonly id: string
+    readonly inputModalities: readonly string[]
+  }>
+}
+
+/**
+ * Build the route body from the adapter's own catalog cache, so the card and
+ * the pickers cannot disagree about what the gateway carries.
+ *
+ * Returned as a plain function of the adapter so a test can pin the mapping
+ * without a live context; `apply` wires it to the fetch route.
+ */
+export function createModelsRoute(adapter: GatewayAdapter): () => Promise<Response> {
+  return () => adapter.listModels(PROVIDER).then(models => Response.json({
+    credentialsPresent: true,
+    models: models.map(m => ({
+      id: m.id,
+      inputModalities: [...m.inputModalities ?? []],
+    })),
+  } satisfies ModelsRouteBody, { headers: { 'cache-control': 'no-store' } }))
+}
+
 export const name = 'aishell-llm'
-export const inject = ['llm']
+export const inject = ['llm', 'connection']
 
 /** The provider route this plugin owns. */
 export const PROVIDER = 'aishell'
@@ -87,4 +124,16 @@ export function apply(ctx: Context, config: Config): void {
       settingsPath: [],
     },
   ])
+  // The Models page's Edit card for an unknown adapter family renders the
+  // host's fallback hint and nothing editable; the browser half of this plugin
+  // fills the card through the `settings.models.provider-card` seat (keyed by
+  // this entry's settings namespace). This route is its data source: the live
+  // catalog (the same cache `listModels` serves) with a no-store cache header,
+  // because the catalog follows the gateway, not the browser.
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: MODELS_PATH,
+    methods: ['GET'],
+    requestBody: 'buffered',
+    fetch: createModelsRoute(adapter),
+  }), 'aishell-llm: models catalog route')
 }
