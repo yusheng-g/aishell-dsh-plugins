@@ -42,10 +42,10 @@ importers:
   packages/aishell-base:
     dependencies:
       '@deepseek-ai/dsh-base':
-        specifier: 0.2.0-rc.1 || 0.2.1-alpha.1 || ^0.2.1
+        specifier: '>=0.2.0-0 <0.3.0-0'
         version: 0.2.0-rc.1(134e9a9f7f2b07726abc16edac7e31c9)
       '@deepseek-ai/dsh-mcp-client':
-        specifier: 0.2.0-rc.1 || 0.2.1-alpha.1 || ^0.2.1
+        specifier: '>=0.2.0-0 <0.3.0-0'
         version: 0.2.0-rc.1(adf7d7ea6da6ef13214a8d95303347aa)
       '@huaweidevtools/aishell-dsh-brand':
         specifier: workspace:*
@@ -167,7 +167,7 @@ importers:
         specifier: ^1.0.5
         version: 1.0.5(@deepseek-ai/cordis@4.0.4)(node-addon-require-builtin@0.1.6)
       '@deepseek-ai/dsh-brand':
-        specifier: 0.2.0-rc.1 || 0.2.1-alpha.1 || ^0.2.1
+        specifier: '>=0.2.0-0 <0.3.0-0'
         version: 0.2.0-rc.1(@deepseek-ai/cordis@4.0.4)
       '@deepseek-ai/dsh-client-connection':
         specifier: 0.2.0-rc.1
@@ -188,7 +188,7 @@ importers:
         specifier: 0.2.0-rc.1
         version: 0.2.0-rc.1(@deepseek-ai/cordis@4.0.4)
       '@deepseek-ai/dsh-llm':
-        specifier: 0.2.0-rc.1 || 0.2.1-alpha.1 || ^0.2.1
+        specifier: '>=0.2.0-0 <0.3.0-0'
         version: 0.2.0-rc.1(@deepseek-ai/cordis@4.0.4)
       '@deepseek-ai/schemastery':
         specifier: 3.18.4
