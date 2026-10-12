@@ -186,6 +186,29 @@ export class GatewayAdapter extends LlmAdapter {
     })
   }
 
+  /**
+   * Diagnose an "unsupported model" rejection and append what to do about it.
+   *
+   * The gateway answers a model id it does not carry with code 4005. The
+   * default selection is a pinned literal (it must be readable before any
+   * credential or network call could enumerate the catalog), so the day the
+   * catalog drops that id, every fresh session fails here. Rather than leave
+   * the user to reverse-engineer the supported set, the failure itself asks
+   * the gateway (the catalog cache usually makes this a second signed GET
+   * already in flight) and names the models it currently accepts.
+   *
+   * Returns '' for any other failure, so the message stays untouched there.
+   */
+  private async unsupportedModelHint(status: number, text: string, options: GenerateOptions): Promise<string> {
+    if (status !== 502 || !text.includes('"code":"4005"')) return ''
+    const ids = (await this.fetchWireModels().catch(() => []) as readonly WireModel[])
+      .map(m => m.id)
+      .filter(id => id.length > 0)
+    if (ids.length === 0) return ''
+    return ` (this gateway currently supports: ${ids.join(', ')}; switch the model in the picker`
+      + ` — the switch also becomes your saved default. Requested: ${options.model})`
+  }
+
   override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     const body = JSON.stringify(serializeRequest(options))
 
@@ -203,7 +226,8 @@ export class GatewayAdapter extends LlmAdapter {
     if (!response.ok) {
       const text = await response.text().catch(() => '')
       throw new LlmError(
-        `aishell-llm: gateway returned ${response.status}: ${text}`,
+        `aishell-llm: gateway returned ${response.status}: ${text}`
+        + await this.unsupportedModelHint(response.status, text, options),
         'PROVIDER_ERROR',
         { status: response.status },
       )
