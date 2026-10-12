@@ -22,13 +22,15 @@
  * names, schemas, and result projection are identical to the official
  * connector's.
  *
- * ## Beta channel
+ * ## Which server build is launched
  *
- * The server is pulled from its `beta` dist-tag. The credential elicitation
- * path on the 2026-07-28 era first shipped there (0.0.1-beta.4); `latest`
- * still probes client capabilities through the deprecated
- * `Server.getClientCapabilities()` and answers `server not initialized` on
- * that era. Move to `latest` once the release line catches up.
+ * The server is pulled from its `latest` dist-tag, which is the released
+ * `0.0.1` line. It carries the credential-elicitation path this plugin
+ * depends on: the earlier `0.0.1-beta.*` builds shipped it first
+ * (0.0.1-beta.4), and `latest` still pointed at a build that probed client
+ * capabilities through the deprecated `Server.getClientCapabilities()` and
+ * answered `server not initialized` on this era. That gap is closed, so the
+ * pin to `beta` is no longer needed and `latest` is the right channel.
  *
  * @module @huaweidevtools/aishell-dsh-ops-deploy
  */
@@ -70,11 +72,19 @@ export interface Config {
 /** The npm package this plugin launches as a stdio MCP server. */
 const MCP_SERVER_PACKAGE = '@huaweidevtools/mcp-huaweicloud-ops-deploy'
 /**
- * Dist-tag the server is pulled from. `beta` carries the credential
- * elicitation work on the 2026-07-28 era; switch to `latest` once that ships
- * to the release line.
+ * Dist-tag the server is pulled from: `latest`, the released `0.0.1` line.
+ *
+ * It replaced a `beta` pin. The credential-elicitation path this plugin needs
+ * first shipped on the beta line, and `latest` then still resolved to a build
+ * that answered `server not initialized` for it — so the pin was load-bearing,
+ * not a preference. That build is gone from `latest`, which now resolves to
+ * the release line, so the pin no longer buys anything.
+ *
+ * Which concrete version `latest` resolves to is deliberately not pinned: the
+ * server is a separate release stream, and a floating tag is how this plugin
+ * picks up its fixes without a release of its own.
  */
-const MCP_SERVER_TAG = 'beta'
+const MCP_SERVER_TAG = 'latest'
 /** Namespace this server's tools are registered under: `mcp__<serverName>__<tool>`. */
 const SERVER_NAME = 'huaweicloud-ops-deploy'
 

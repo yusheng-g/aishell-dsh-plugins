@@ -1,7 +1,7 @@
 {
   "name": "@huaweidevtools/aishell-dsh-base",
   "description": "aishell DSH profile base layer — aggregates aishell plugin packages over dsh-base",
-  "version": "0.0.1-beta.1",
+  "version": "0.0.1",
   "publishConfig": {
     "access": "public"
   },
@@ -30,7 +30,7 @@
     "@huaweidevtools/aishell-dsh-client-credentials": "workspace:*",
     "@huaweidevtools/aishell-dsh-brand": "workspace:*",
     "@huaweidevtools/aishell-dsh-ops-deploy": "workspace:*",
-    "@deepseek-ai/dsh-mcp-client": ">=0.2.0-0 <0.3.0-0"
+    "@huaweidevtools/aishell-dsh-huaweicloud-docs": "workspace:*"
   },
   "scripts": {
     "prepublishOnly": "node ../../scripts/check-packages.mjs --prepublish --only aishell-base"

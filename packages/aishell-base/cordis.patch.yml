@@ -23,6 +23,11 @@
     - id: aishell-ops-deploy
       name: '@huaweidevtools/aishell-dsh-ops-deploy'
 
+# from ../aishell-huaweicloud-docs
+- insert:
+    - id: aishell-huaweicloud-docs
+      name: '@huaweidevtools/aishell-dsh-huaweicloud-docs'
+
 # overridden upstream rows (id-targeted; this layer applies after the official bundles)
 - id: agent-default-model
   config: { provider: aishell, model: glm-5.3-flash }

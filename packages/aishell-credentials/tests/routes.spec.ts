@@ -82,15 +82,19 @@ describe('credential routes — save', () => {
     await routes.save(saveRequest(GOOD))
     expect(changes.count).toBe(1)
 
+    // A counter of its own, so the assertion below is about the rejecting
+    // routes rather than a shared total that either route could have moved.
+    let rejectingNotified = 0
     const rejecting = createCredentialRoutes({
       store: makeStore(),
       verify: () => Promise.reject(new Error('nope')),
       recordStatus: () => {},
       hint: () => '',
-      notifyChanged: () => { changes.count += 1 },
+      notifyChanged: () => { rejectingNotified += 1 },
     })
     // A rejected save touched nothing, so no consumer should be told to rebuild.
     await rejecting.save(saveRequest(GOOD))
+    expect(rejectingNotified).toBe(0)
     expect(changes.count).toBe(1)
   })
 

@@ -132,7 +132,7 @@ beforeEach(() => {
 })
 
 describe('ops-deploy — mount', () => {
-  it('launches the server from its beta dist-tag', async () => {
+  it('launches the server from its latest dist-tag', async () => {
     const { ctx } = makeCtx()
 
     await apply(ctx, {})
@@ -140,7 +140,7 @@ describe('ops-deploy — mount', () => {
     const args = clientOptions?.args as string[]
     expect(clientOptions?.command).toBe('npx')
     expect(args).toContain('-y')
-    expect(args.join(' ')).toContain('@huaweidevtools/mcp-huaweicloud-ops-deploy@beta')
+    expect(args.join(' ')).toContain('@huaweidevtools/mcp-huaweicloud-ops-deploy@latest')
   })
 
   it('passes the region and no credential of any kind', async () => {

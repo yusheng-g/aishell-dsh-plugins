@@ -1,5 +1,52 @@
 import { describe, it, expect } from 'vitest'
+import type { ContentBlock, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { translate } from '../src/translate.ts'
+
+/**
+ * Drain a `translate()` run into an array.
+ *
+ * Typed as `StreamChunk[]` rather than left to inference, which would give
+ * `never[]` on an empty literal — and the element shape is what the helpers
+ * below narrow from.
+ */
+async function collect(payloads: AsyncIterable<string>): Promise<StreamChunk[]> {
+  const out: StreamChunk[] = []
+  for await (const c of translate(payloads)) out.push(c)
+  return out
+}
+
+/**
+ * The last chunk, which for `translate` is always the terminating `finish`.
+ * `noUncheckedIndexedAccess` types every index as possibly undefined, so the
+ * presence check happens here once rather than at each read.
+ */
+function lastChunk(out: StreamChunk[]): StreamChunk {
+  const last = out[out.length - 1]
+  expect(last).toBeDefined()
+  return last as StreamChunk
+}
+
+/**
+ * `Array.prototype.find` with a type predicate, so the result is narrowed to
+ * the variant that was searched for rather than to the whole union. Without
+ * this, `find(c => c.type === 'finish')` still yields `StreamChunk | undefined`
+ * and every property access on it is an error.
+ */
+function findChunk<T extends StreamChunk['type']>(
+  out: StreamChunk[],
+  type: T,
+): Extract<StreamChunk, { type: T }> {
+  const found = out.find(c => c.type === type)
+  expect(found).toBeDefined()
+  return found as Extract<StreamChunk, { type: T }>
+}
+
+/** The `block` of the single `block-end` chunk, narrowed to a tool call. */
+function toolCallBlock(out: StreamChunk[]): Extract<ContentBlock, { type: 'tool-call' }> {
+  const end = findChunk(out, 'block-end')
+  expect(end.block.type).toBe('tool-call')
+  return end.block as Extract<ContentBlock, { type: 'tool-call' }>
+}
 
 /** Build an async iterable of SSE data payloads (what parseSse yields). */
 async function* payloads(data: string[]): AsyncGenerator<string> {
@@ -14,15 +61,14 @@ describe('translate — text streaming', () => {
       JSON.stringify({ choices: [{ finish_reason: 'stop' }] }),
       '[DONE]',
     ]
-    const out = []
-    for await (const c of translate(payloads(chunks))) out.push(c)
+    const out = await collect(payloads(chunks))
 
     const types = out.map(c => c.type)
     expect(types[0]).toBe('block-start')
     expect(types[1]).toBe('text-delta')
     expect(types[2]).toBe('text-delta')
     expect(types[out.length - 1]).toBe('finish')
-    expect(out[out.length - 1].reason).toEqual({ kind: 'stop' })
+    expect((lastChunk(out) as Extract<StreamChunk, { type: 'finish' }>).reason).toEqual({ kind: 'stop' })
 
     const textDelta = out.find(c => c.type === 'text-delta' && c.text === 'Hello')
     expect(textDelta).toBeDefined()
@@ -36,8 +82,7 @@ describe('translate — reasoning streaming', () => {
       JSON.stringify({ choices: [{ finish_reason: 'stop' }] }),
       '[DONE]',
     ]
-    const out = []
-    for await (const c of translate(payloads(chunks))) out.push(c)
+    const out = await collect(payloads(chunks))
 
     expect(out.some(c => c.type === 'reasoning-delta' && c.text === 'Thinking...')).toBe(true)
     // reasoning block must be closed before finish
@@ -55,17 +100,13 @@ describe('translate — tool calls', () => {
       JSON.stringify({ choices: [{ finish_reason: 'tool_calls' }] }),
       '[DONE]',
     ]
-    const out = []
-    for await (const c of translate(payloads(chunks))) out.push(c)
+    const out = await collect(payloads(chunks))
 
-    const blockEnd = out.find(c => c.type === 'block-end')
-    expect(blockEnd).toBeDefined()
-    expect(blockEnd.block.type).toBe('tool-call')
-    expect(blockEnd.block.name).toBe('get_weather')
-    expect(blockEnd.block.arguments).toBe('{"city":"Beijing"}')
+    const block = toolCallBlock(out)
+    expect(block.name).toBe('get_weather')
+    expect(block.arguments).toBe('{"city":"Beijing"}')
 
-    const finish = out.find(c => c.type === 'finish')
-    expect(finish.reason).toEqual({ kind: 'tool-calls' })
+    expect(findChunk(out, 'finish').reason).toEqual({ kind: 'tool-calls' })
   })
 })
 
@@ -76,15 +117,13 @@ describe('translate — usage + finish', () => {
       JSON.stringify({ usage: { prompt_tokens: 17, completion_tokens: 954, total_tokens: 971, completion_tokens_details: { reasoning_tokens: 922 } } }),
       '[DONE]',
     ]
-    const out = []
-    for await (const c of translate(payloads(chunks))) out.push(c)
+    const out = await collect(payloads(chunks))
 
-    const usage = out.find(c => c.type === 'usage')
-    expect(usage).toBeDefined()
-    expect(usage.usage.inputTokens).toBe(17)
-    expect(usage.usage.outputTokens).toBe(954)
-    expect(usage.usage.reasoningTokens).toBe(922)
-    expect(usage.usage.totalTokens).toBe(971)
+    const { usage } = findChunk(out, 'usage')
+    expect(usage.inputTokens).toBe(17)
+    expect(usage.outputTokens).toBe(954)
+    expect(usage.reasoningTokens).toBe(922)
+    expect(usage.totalTokens).toBe(971)
 
     // usage must come before finish
     const usageIdx = out.findIndex(c => c.type === 'usage')
@@ -99,16 +138,14 @@ describe('translate — finish reasons', () => {
       JSON.stringify({ choices: [{ finish_reason: 'length' }] }),
       '[DONE]',
     ]
-    const out = []
-    for await (const c of translate(payloads(chunks))) out.push(c)
-    expect(out[out.length - 1].reason).toEqual({ kind: 'max-tokens' })
+    const out = await collect(payloads(chunks))
+    expect((lastChunk(out) as Extract<StreamChunk, { type: 'finish' }>).reason).toEqual({ kind: 'max-tokens' })
   })
 
   it('defaults to stop when no finish_reason', async () => {
     const chunks: string[] = ['[DONE]']
-    const out = []
-    for await (const c of translate(payloads(chunks))) out.push(c)
-    expect(out[out.length - 1].reason).toEqual({ kind: 'stop' })
+    const out = await collect(payloads(chunks))
+    expect((lastChunk(out) as Extract<StreamChunk, { type: 'finish' }>).reason).toEqual({ kind: 'stop' })
   })
 })
 
@@ -120,8 +157,7 @@ describe('translate — edge cases', () => {
       JSON.stringify({ choices: [{ finish_reason: 'stop' }] }),
       '[DONE]',
     ]
-    const out = []
-    for await (const c of translate(payloads(chunks))) out.push(c)
+    const out = await collect(payloads(chunks))
     expect(out.some(c => c.type === 'text-delta' && c.text === 'ok')).toBe(true)
   })
 
@@ -132,15 +168,20 @@ describe('translate — edge cases', () => {
       JSON.stringify({ choices: [{ finish_reason: 'stop' }] }),
       '[DONE]',
     ]
-    const out = []
-    for await (const c of translate(payloads(chunks))) out.push(c)
+    const out = await collect(payloads(chunks))
 
     // Both blocks must be opened and closed
-    const blockStarts = out.filter(c => c.type === 'block-start')
-    const blockEnds = out.filter(c => c.type === 'block-end')
+    // `filter` with a type predicate narrows the array to that variant, so the
+    // `index` reads below are checked rather than cast.
+    const blockStarts = out.filter(
+      (c): c is Extract<StreamChunk, { type: 'block-start' }> => c.type === 'block-start',
+    )
+    const blockEnds = out.filter(
+      (c): c is Extract<StreamChunk, { type: 'block-end' }> => c.type === 'block-end',
+    )
     expect(blockStarts).toHaveLength(2)
     expect(blockEnds).toHaveLength(2)
     // Blocks closed in index order
-    expect(blockEnds[0].index).toBeLessThanOrEqual(blockEnds[1].index)
+    expect(blockEnds[0]?.index).toBeLessThanOrEqual(blockEnds[1]?.index ?? -1)
   })
 })

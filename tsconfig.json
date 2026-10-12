@@ -6,6 +6,7 @@
     { "path": "./packages/aishell-llm" },
     { "path": "./packages/aishell-credentials" },
     { "path": "./packages/aishell-brand" },
-    { "path": "./packages/aishell-ops-deploy" }
+    { "path": "./packages/aishell-ops-deploy" },
+    { "path": "./packages/aishell-huaweicloud-docs" }
   ]
 }

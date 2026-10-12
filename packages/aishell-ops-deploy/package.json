@@ -1,7 +1,7 @@
 {
   "name": "@huaweidevtools/aishell-dsh-ops-deploy",
-  "description": "Mounts the huaweicloud-ops-deploy MCP server onto DSH via dsh-mcp-client",
-  "version": "0.0.1-beta.1",
+  "description": "Mounts the huaweicloud-ops-deploy MCP server onto DSH",
+  "version": "0.0.1",
   "publishConfig": {
     "access": "public"
   },
@@ -30,7 +30,7 @@
   ],
   "license": "Apache-2.0",
   "dependencies": {
-    "@deepseek-ai/dsh-mcp-client": "0.2.0-rc.1",
+    "@deepseek-ai/dsh-mcp-client": ">=0.2.0-0 <0.3.0-0",
     "@huaweidevtools/aishell-dsh-credentials-store": "workspace:*",
     "@modelcontextprotocol/client": "2.0.0"
   },
@@ -41,9 +41,9 @@
   "devDependencies": {
     "@deepseek-ai/cordis": "^4.0.4",
     "@deepseek-ai/cordis-plugin-loader": "^1.0.5",
-    "@deepseek-ai/dsh-client-connection": "0.2.0-rc.1",
-    "@deepseek-ai/dsh-system-prompt": "0.2.0-rc.1",
-    "@deepseek-ai/dsh-tools": "0.2.0-rc.1",
+    "@deepseek-ai/dsh-client-connection": ">=0.2.0-0 <0.3.0-0",
+    "@deepseek-ai/dsh-system-prompt": ">=0.2.0-0 <0.3.0-0",
+    "@deepseek-ai/dsh-tools": ">=0.2.0-0 <0.3.0-0",
     "tsdown": "^0.10.0",
     "typescript": "^5.7.0"
   },

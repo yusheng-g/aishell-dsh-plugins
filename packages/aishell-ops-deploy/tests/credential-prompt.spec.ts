@@ -7,8 +7,23 @@
  * is over. None of them throw, so each one needs a case.
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
+
+/**
+ * The most recent emitted request. The tests always assert a length first, and
+ * `noUncheckedIndexedAccess` cannot see that, so the presence check lives here
+ * once instead of as `?.` on every later property read.
+ */
+function requestAt(index: number) {
+  const [entry] = emitted.slice(index, index + 1) as [typeof emitted[number]]
+  expect(entry).toBeDefined()
+  return entry
+}
+
+function latestRequest() {
+  return requestAt(emitted.length - 1)
+}
 
 /** Emitted `aishell/credential-request` payloads. */
 let emitted: Array<{
@@ -34,7 +49,7 @@ describe('createCredentialPrompter — the ask', () => {
     void prompter.request(undefined, 'sess-1')
 
     expect(emitted).toHaveLength(1)
-    expect(emitted[0].sessionId).toBe('sess-1')
+    expect(latestRequest().sessionId).toBe('sess-1')
   })
 
   it('resolves with the region added, since the form does not collect one', async () => {
@@ -42,7 +57,7 @@ describe('createCredentialPrompter — the ask', () => {
     // credential. The prompter is where the two meet.
     const prompter = createCredentialPrompter(ctx, 'ap-southeast-3')
     const answer = prompter.request(undefined, 'sess-1')
-    emitted[0].settle({ ak: 'AK', sk: 'SK' })
+    latestRequest().settle({ ak: 'AK', sk: 'SK' })
 
     await expect(answer).resolves.toEqual({ ak: 'AK', sk: 'SK', region: 'ap-southeast-3' })
   })
@@ -50,7 +65,7 @@ describe('createCredentialPrompter — the ask', () => {
   it('carries a SecurityToken through when the form collected one', async () => {
     const prompter = createCredentialPrompter(ctx, 'cn-north-4')
     const answer = prompter.request(undefined, 'sess-1')
-    emitted[0].settle({ ak: 'AK', sk: 'SK', securityToken: 'STS' })
+    latestRequest().settle({ ak: 'AK', sk: 'SK', securityToken: 'STS' })
 
     await expect(answer).resolves.toMatchObject({ securityToken: 'STS' })
   })
@@ -58,7 +73,7 @@ describe('createCredentialPrompter — the ask', () => {
   it('resolves undefined when the person supplied nothing', async () => {
     const prompter = createCredentialPrompter(ctx, 'cn-north-4')
     const answer = prompter.request(undefined, 'sess-1')
-    emitted[0].settle(undefined)
+    latestRequest().settle(undefined)
 
     await expect(answer).resolves.toBeUndefined()
   })
@@ -83,7 +98,7 @@ describe('createCredentialPrompter — one prompt at a time', () => {
     const second = prompter.request(undefined, 'sess-1')
 
     expect(emitted).toHaveLength(1)
-    emitted[0].settle({ ak: 'AK', sk: 'SK' })
+    latestRequest().settle({ ak: 'AK', sk: 'SK' })
     await expect(first).resolves.toMatchObject({ ak: 'AK' })
     await expect(second).resolves.toMatchObject({ ak: 'AK' })
   })
@@ -91,7 +106,7 @@ describe('createCredentialPrompter — one prompt at a time', () => {
   it('asks again after the previous prompt settled', async () => {
     const prompter = createCredentialPrompter(ctx, 'cn-north-4')
     const first = prompter.request(undefined, 'sess-1')
-    emitted[0].settle(undefined)
+    latestRequest().settle(undefined)
     await first
 
     void prompter.request(undefined, 'sess-1')
@@ -125,11 +140,11 @@ describe('createCredentialPrompter — the wait ends when the call does', () => 
     const prompter = createCredentialPrompter(ctx, 'cn-north-4')
     const first = new AbortController()
     void prompter.request(first.signal, 'sess-1')
-    emitted[0].settle(undefined)
+    latestRequest().settle(undefined)
 
     const second = prompter.request(undefined, 'sess-1')
     first.abort()
-    emitted[1].settle({ ak: 'AK2', sk: 'SK2' })
+    requestAt(1).settle({ ak: 'AK2', sk: 'SK2' })
 
     await expect(second).resolves.toMatchObject({ ak: 'AK2' })
   })

@@ -28,6 +28,13 @@ class MockEntry {
 
 const { createCredentialsStore, KeyringBackend, FailoverStore, FingerprintBackend, MemoryBackend, __setKeyringModule } = await import('../src/index.ts')
 
+/**
+ * The backend class as a type. The destructured `KeyringBackend` above is a
+ * value (a constructor), so it cannot be used in a type position; `InstanceType`
+ * is how a value's instance type is spelled.
+ */
+type KeyringBackend = InstanceType<typeof KeyringBackend>
+
 // Inject the mock before any KeyringBackend is constructed.
 __setKeyringModule({ Entry: MockEntry })
 
@@ -47,9 +54,18 @@ describe('createCredentialsStore — backend selection', () => {
   })
 
   it('falls back to FingerprintBackend when KeyringBackend construction throws', () => {
+    // Declared as a class expression rather than a bare `class {}` so it still
+    // satisfies `KeyringModule["Entry"]`: the seam types the constructor's
+    // result as `KeyringEntry`, and a class with no methods does not.
     __setKeyringModule({
       Entry: class {
-        constructor() { throw new Error('no secret service') }
+        constructor() {
+          throw new Error('no secret service')
+        }
+
+        getPassword = (): string | null => null
+        setPassword = (): void => {}
+        deletePassword = (): void => {}
       },
     })
     try {
