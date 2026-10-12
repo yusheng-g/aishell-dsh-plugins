@@ -30,10 +30,9 @@ export type { AishellProviderCard, AishellProviderCardProps } from './ProviderCa
 /** The settings namespace aishell-credentials owns (the card reads its status). */
 const AISHELL_CREDENTIALS_NS = 'aishell-client-credentials'
 
-/** The non-secret status fields the card derives from that namespace. */
+/** The non-secret status field the card derives from that namespace. */
 interface AishellSettings {
   readonly credentialsStored?: boolean
-  readonly accessKeyIdHint?: string
 }
 
 /** Required services. */
@@ -41,21 +40,17 @@ export const inject = ['slots', 'configForms']
 
 export function apply(ctx: ClientContext): void {
   const form = ctx.configForms.get<AishellSettings>(AISHELL_CREDENTIALS_NS)
-  const status: SnapshotStore<{ credentialsStored: boolean, accessKeyIdHint: string }> =
-    createSnapshotStore({ credentialsStored: false, accessKeyIdHint: '' })
+  const status: SnapshotStore<{ credentialsStored: boolean }> =
+    createSnapshotStore({ credentialsStored: false })
   const derive = (): void => {
-    const value = form.getSnapshot().value
-    status.set({
-      credentialsStored: value?.credentialsStored === true,
-      accessKeyIdHint: value?.accessKeyIdHint ?? '',
-    })
+    status.set({ credentialsStored: form.getSnapshot().value?.credentialsStored === true })
   }
   ctx.effect(() => form.subscribe(derive), 'aishell-llm: credential presence for the models card')
   derive()
 
   // The namespace is aishell-credentials', so the card follows it through
   // `whileServed` — a deployment without that plugin (this LLM package
-  // installed standalone) shows no trace of the credential line instead of a
+  // installed standalone) shows no trace of the readiness line instead of a
   // permanently-false store read.
   ctx.effect(() => ctx.configForms.whileServed([AISHELL_CREDENTIALS_NS], () =>
     ctx.slots.inject('settings.models.provider-card', () =>
