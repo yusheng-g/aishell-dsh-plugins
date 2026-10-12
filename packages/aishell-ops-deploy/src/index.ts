@@ -22,15 +22,18 @@
  * names, schemas, and result projection are identical to the official
  * connector's.
  *
- * ## Which server build is launched
+ * ## How the server is launched
  *
- * The server is pulled from its `latest` dist-tag, which is the released
- * `0.0.1` line. It carries the credential-elicitation path this plugin
- * depends on: the earlier `0.0.1-beta.*` builds shipped it first
- * (0.0.1-beta.4), and `latest` still pointed at a build that probed client
- * capabilities through the deprecated `Server.getClientCapabilities()` and
- * answered `server not initialized` on this era. That gap is closed, so the
- * pin to `beta` is no longer needed and `latest` is the right channel.
+ * See `./server-launch.ts`: by default the packaged server is resolved as a
+ * dependency of this plugin (the offline payload installs it beside us) and
+ * run under the host's own Node runtime — no system Node/npx, no PATH, no
+ * network. `config.command`/`config.args` remain the explicit override.
+ *
+ * ## Connection supervision
+ *
+ * See `./supervisor.ts`: one live client, revived on demand by the routes
+ * (a dead connection is retried before the UI is told "unavailable") and by
+ * a small background retry series during startup.
  *
  * @module @huaweidevtools/aishell-dsh-ops-deploy
  */
@@ -41,6 +44,8 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type { CredentialsStore } from '@huaweidevtools/aishell-dsh-credentials-store'
 import { createCredentialsStore } from '@huaweidevtools/aishell-dsh-credentials-store'
 import { CredentialClient, type HostCredentials } from './client.ts'
+import { resolveServerLaunch } from './server-launch.ts'
+import { ConnectionSupervisor } from './supervisor.ts'
 import { syncTools, type ToolDisposers } from './tools.ts'
 import { createPermissionRoutes, PERMISSION_PATH } from './permission-route.ts'
 import { registerPermissionPolicyContext } from './permission-context.ts'
@@ -50,9 +55,18 @@ import { readPermissionMode, type PermissionMode, type PermissionModeState } fro
 
 /** Plugin config. */
 export interface Config {
-  /** Command that launches the MCP server. Default: `'npx'`. */
+  /**
+   * Command that launches the MCP server. Default: the host's own Node
+   * runtime (`process.execPath`, Electron-as-Node in the desktop app) running
+   * the server package installed beside this plugin — no PATH lookup, no
+   * system Node/npx, no network. Override for debugging (e.g. `'npx'`).
+   */
   readonly command?: string
-  /** Args for the launch command. Default pulls the server via npx. */
+  /**
+   * Args for the launch command. Default: the resolved entry of the packaged
+   * server. Overriding `command` alone keeps this default's semantics
+   * meaningless — set both together.
+   */
   readonly args?: readonly string[]
   /** Credential store service name; defaults to `'aishell-dsh'`. */
   readonly keyringService?: string
@@ -69,22 +83,6 @@ export interface Config {
   readonly toolCallTimeoutMs?: number
 }
 
-/** The npm package this plugin launches as a stdio MCP server. */
-const MCP_SERVER_PACKAGE = '@huaweidevtools/mcp-huaweicloud-ops-deploy'
-/**
- * Dist-tag the server is pulled from: `latest`, the released `0.0.1` line.
- *
- * It replaced a `beta` pin. The credential-elicitation path this plugin needs
- * first shipped on the beta line, and `latest` then still resolved to a build
- * that answered `server not initialized` for it — so the pin was load-bearing,
- * not a preference. That build is gone from `latest`, which now resolves to
- * the release line, so the pin no longer buys anything.
- *
- * Which concrete version `latest` resolves to is deliberately not pinned: the
- * server is a separate release stream, and a floating tag is how this plugin
- * picks up its fixes without a release of its own.
- */
-const MCP_SERVER_TAG = 'latest'
 /** Namespace this server's tools are registered under: `mcp__<serverName>__<tool>`. */
 const SERVER_NAME = 'huaweicloud-ops-deploy'
 
@@ -192,45 +190,81 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   // only thing that knows the server wants credentials.
   const prompts = createCredentialPrompter(ctx, region)
 
-  const connection = new CredentialClient({
-    command: config.command ?? 'npx',
-    args: [...(config.args ?? ['-y', `${MCP_SERVER_PACKAGE}@${MCP_SERVER_TAG}`])],
-    // Region and the credential scope only — no credentials. They are
-    // elicited at call time; see the module doc. The scope keeps DSH's stored
-    // credentials separate from every other client of this server on this
-    // machine, so clearing them here cannot leave another client's copy
-    // serving DSH's requests (or the reverse).
-    env: { [REGION_ENV]: region, [CREDENTIAL_SCOPE_ENV]: credentialScope },
-    readCredentials: () => readCredentials(store, region),
-    requestCredentials: prompts.request,
-  })
-
-  // The connector supervises its own reconnects; this simple form does not, so
-  // a dropped connection surfaces as tool-call failures rather than a silent
-  // reconnect loop. Startup failures are logged, not thrown: a slow first
-  // `npx` download must not take down plugin activation.
-  try {
-    await connection.connect()
-    logger.info(`connected to ${MCP_SERVER_PACKAGE}@${MCP_SERVER_TAG} (protocol ${connection.negotiatedVersion() ?? 'unknown'})`)
-  } catch (error) {
-    logger.warn(`initial connection to the MCP server failed: ${String(error)}`)
+  // How the server is launched. Explicit config wins verbatim (the npx escape
+  // hatch); the default resolves the packaged server beside this plugin and
+  // runs it under the host's own Node — no PATH, no system Node, no network.
+  // A resolution failure throws with the remedy in the message: activation
+  // has not spent anything yet, and the named-plugin error is worth more than
+  // a soft connection warning the operator cannot act on. An overridden
+  // command without args is rejected too: the packaged-entry default args
+  // under a custom command would spawn nonsense (`npx <entry.js>`).
+  if (config.command !== undefined && config.args === undefined) {
+    throw new Error(
+      `aishell-ops-deploy: config.command ${JSON.stringify(config.command)} is set without config.args — ` +
+        `set both together (the packaged-entry default args only apply to the packaged launch).`,
+    )
   }
+  const launch = config.command === undefined
+    ? resolveServerLaunch()
+    : {
+      command: config.command,
+      args: [...(config.args ?? [])] as readonly string[],
+      env: {} as Record<string, string>,
+    }
+
+  const launchDescription = [
+    launch.command,
+    ...launch.args,
+  ].join(' ')
 
   let disposers: ToolDisposers = new Map()
-  try {
-    disposers = await syncTools(connection.client, ctx, {
-      registrationFailure: 'contain',
-      serverName: SERVER_NAME,
-      toolCallTimeoutMs: config.toolCallTimeoutMs ?? DEFAULT_TOOL_CALL_TIMEOUT_MS,
-    }, disposers)
-    logger.info(`registered ${disposers.size} MCP tool(s)`)
-  } catch (error) {
-    logger.warn(`tool synchronization failed: ${String(error)}`)
-  }
+  let mode: PermissionMode | undefined
+
+  // The supervised connection. One live client; `acquire()` revives on
+  // demand (routes call it before reporting unavailable) and the startup
+  // retry series heals transient first failures without the UI being open.
+  const supervisor = new ConnectionSupervisor({
+    log: logger,
+    launchDescription,
+    createClient: () => new CredentialClient({
+      command: launch.command,
+      args: launch.args,
+      // Region, the credential scope, and (for the packaged launch) the
+      // Electron-as-Node switch — no credentials. They are elicited at call
+      // time; see the module doc. The scope keeps DSH's stored credentials
+      // separate from every other client of this server on this machine, so
+      // clearing them here cannot leave another client's copy serving DSH's
+      // requests (or the reverse).
+      env: {
+        [REGION_ENV]: region,
+        [CREDENTIAL_SCOPE_ENV]: credentialScope,
+        ...launch.env,
+      },
+      readCredentials: () => readCredentials(store, region),
+      requestCredentials: prompts.request,
+    }),
+    onConnected: async (client) => {
+      disposers = await syncTools(client, ctx, {
+        registrationFailure: 'contain',
+        serverName: SERVER_NAME,
+        toolCallTimeoutMs: config.toolCallTimeoutMs ?? DEFAULT_TOOL_CALL_TIMEOUT_MS,
+      }, disposers)
+      logger.info(`registered ${disposers.size} MCP tool(s)`)
+
+      // The mode snapshot the prompt context reads is refreshed here on every
+      // (re)connection — a revived server process starts in its own default,
+      // and announcing the previous process's mode would be a lie.
+      const state: PermissionModeState = await readPermissionMode(client)
+      mode = state.mode
+      logger.info(`permission mode: ${state.mode} (default ${state.default})`)
+    },
+  })
 
   ctx.effect(() => () => {
     for (const dispose of disposers.values()) dispose()
-    void connection.close()
+    // R2 (desktop review): the supervisor closes the live connection (ending
+    // the server child's stdin) before the host tears down.
+    supervisor.dispose()
   }, 'aishell-ops-deploy: MCP connection')
 
   // Permission mode. The mode itself lives in the MCP server process (it is
@@ -238,15 +272,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   // half's only way to read and change it. Registered unconditionally: an
   // unconnected server answers with an error the UI can display, which is more
   // useful than a chip that silently does nothing.
-  //
-  // `mode` is the snapshot the prompt context reads. A prompt provider is
-  // synchronous and cannot await `permission/get_mode`, so the mode is kept
-  // here and refreshed at the two points that can change it: the initial read
-  // below, and a successful switch through the route. A failed switch leaves
-  // the server unchanged, so it leaves this unchanged too.
-  let mode: PermissionMode | undefined
   const routes = createPermissionRoutes({
-    client: () => connection.client,
+    client: () => supervisor.currentClient(),
+    revive: () => supervisor.acquire(),
     notifyChanged: (next) => { mode = next },
   })
   registerPermissionPolicyContext(ctx, () => mode)
@@ -268,19 +296,14 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     path: CREDENTIAL_RESET_PATH,
     methods: ['POST'],
     requestBody: 'buffered',
-    fetch: (): Promise<Response> => resetStoredCredentials({ client: () => connection.client }),
+    fetch: (): Promise<Response> => resetStoredCredentials({
+      client: () => supervisor.currentClient(),
+      revive: () => supervisor.acquire(),
+    }),
   }), 'aishell-ops-deploy: credential reset route')
 
-  // Report the mode the server started in. It is `read_only` unless the
-  // operator set HW_DEFAULT_PERMISSION on this process, and that env var is
-  // deliberately not passed to the child — see the config note above.
-  try {
-    const state: PermissionModeState = await readPermissionMode(connection.client)
-    // Seed the snapshot the prompt context reads, so the first assembly already
-    // knows the mode rather than staying silent until someone flips it.
-    mode = state.mode
-    logger.info(`permission mode: ${state.mode} (default ${state.default})`)
-  } catch (error) {
-    logger.warn(`could not read the initial permission mode: ${String(error)}`)
-  }
+  // The first connection attempt. Soft by design: a dead server must not
+  // take down plugin activation — the routes are already registered and will
+  // revive it on demand, and the background retry series is armed by start().
+  await supervisor.start()
 }

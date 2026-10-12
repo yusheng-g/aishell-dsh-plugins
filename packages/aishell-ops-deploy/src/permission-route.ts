@@ -37,6 +37,14 @@ export const PERMISSION_PATH = '/api/aishell/permission'
 export interface PermissionRouteDeps {
   /** The plugin's MCP client, or `undefined` before the connection is up. */
   readonly client: () => { request: unknown } | undefined
+  /**
+   * Revive the connection when it is down, before the route reports
+   * unavailable. Called once per request; `undefined` means no client could
+   * be revived. This is what turns "one failed spawn at startup" back into
+   * a working switch — the UI polls, and each poll is a legitimate reason
+   * to retry what activation could not achieve.
+   */
+  readonly revive?: () => Promise<{ request: unknown } | undefined>
   /** Called after a mode change so other surfaces can refresh. */
   readonly notifyChanged?: (mode: PermissionMode) => void
 }
@@ -73,7 +81,8 @@ function json(body: unknown, status = 200): Response {
  * @returns the current mode, or a failure the client can display.
  */
 export async function getMode(deps: PermissionRouteDeps): Promise<Response> {
-  const client = deps.client()
+  let client = deps.client()
+  if (client === undefined) client = await deps.revive?.()
   if (client === undefined) {
     return json({
       ok: false,
@@ -114,7 +123,8 @@ export async function setMode(deps: PermissionRouteDeps, request: Request): Prom
     )
   }
 
-  const client = deps.client()
+  let client = deps.client()
+  if (client === undefined) client = await deps.revive?.()
   if (client === undefined) {
     return json({ ok: false, error: 'MCP 服务器尚未连接，无法切换权限模式' })
   }

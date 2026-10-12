@@ -78,6 +78,13 @@ export interface CredentialClientOptions {
   /** Reads current credentials, or `undefined` when none are stored. */
   readonly readCredentials: () => HostCredentials | undefined
   /**
+   * Invoked when the connection closes for any reason — the server process
+   * exited, or `close()` was called. The supervisor uses this to notice a
+   * dead server (distinguishing it from its own disposal, which is terminal)
+   * so the next `acquire()` can revive instead of answering nothing.
+   */
+  readonly onClosed?: () => void
+  /**
    * Ask the user for credentials when the store has none, and resolve with what
    * they supplied — or `undefined` if they did not supply any (declined, or the
    * request was aborted).
@@ -249,8 +256,11 @@ export class CredentialClient {
 
   private readonly inner: Client
   private readonly transport: StdioClientTransport
+  /** Kept for the connect-time `onclose` hookup; replaced by `onClosed()`. */
+  private options: CredentialClientOptions
 
   constructor(options: CredentialClientOptions) {
+    this.options = options
     this.inner = new Client(
       { name: 'aishell-ops-deploy', version: '0.0.1' },
       {
@@ -279,12 +289,34 @@ export class CredentialClient {
   async connect(): Promise<void> {
     // Drive the connection through the inner instance: it owns the transport
     // and the private protocol state, none of which belongs behind the proxy.
+    // `onclose` fires both for a server that died and for `close()` itself;
+    // the consumer cannot tell them apart here, and does not need to —
+    // either way the client is no longer usable and a new one is the remedy.
+    // A plain property assignment: the SDK models `onclose` as an optional
+    // property, not an event emitter. (The linter's prefer-add-event-listener
+    // rule fires on this shape; it is a DOM-oriented false positive here.)
+    this.inner.onclose = () => this.options.onClosed?.()
     await this.inner.connect(this.transport)
   }
 
   /** The protocol revision the handshake settled on, for diagnostics. */
   negotiatedVersion(): string | undefined {
     return this.inner.getNegotiatedProtocolVersion?.()
+  }
+
+  /**
+   * Register the connection-closed notification after construction.
+   *
+   * The supervisor needs it before `connect()` resolves (a server that dies
+   * during the handshake must already be observable), but it builds the client
+   * through a factory that connects on its own schedule — so this setter
+   * completes the lifecycle alongside `connect`/`close`.
+   *
+   * @param notify - invoked once when the connection closes for any reason.
+   */
+  onClosed(notify: () => void): void {
+    this.options = { ...this.options, onClosed: notify }
+    this.inner.onclose = notify
   }
 
   /** Close the connection and stop the child. */

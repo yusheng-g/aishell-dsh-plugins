@@ -48,9 +48,26 @@ vi.mock('../src/client.ts', () => ({
     }
     async connect(): Promise<void> { connected = true }
     negotiatedVersion(): string { return '2026-07-28' }
+    /** The supervisor registers its closed-notification through this. */
+    onClosed(_notify: () => void): void {}
     async close(): Promise<void> {}
   },
 }))
+
+/** The entry path the mocked server-launch resolver produces. */
+const serverEntryPath = '/profile/node_modules/@huaweidevtools/mcp-huaweicloud-ops-deploy/dist/index.js'
+
+vi.mock('../src/server-launch.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/server-launch.ts')>()
+  return {
+    ...actual,
+    resolveServerLaunch: () => ({
+      command: process.execPath,
+      args: [serverEntryPath],
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+    }),
+  }
+})
 
 vi.mock('../src/tools.ts', () => ({
   syncTools: async (_client: unknown, _ctx: unknown, options: Record<string, unknown>) => {
@@ -132,15 +149,21 @@ beforeEach(() => {
 })
 
 describe('ops-deploy — mount', () => {
-  it('launches the server from its latest dist-tag', async () => {
+  it('launches the packaged server under the host executable, not npx', async () => {
     const { ctx } = makeCtx()
 
     await apply(ctx, {})
 
+    // The field fix in one assertion: the default launch is the host's own
+    // executable running the packaged entry — no PATH lookup for npx, no
+    // system Node, no network.
+    expect(clientOptions?.command).toBe(process.execPath)
     const args = clientOptions?.args as string[]
-    expect(clientOptions?.command).toBe('npx')
-    expect(args).toContain('-y')
-    expect(args.join(' ')).toContain('@huaweidevtools/mcp-huaweicloud-ops-deploy@latest')
+    expect(args).toHaveLength(1)
+    expect(args[0]).toMatch(/@huaweidevtools[/\\]mcp-huaweicloud-ops-deploy.*dist[/\\]index\.js$/)
+    // The mock factory returns this entry; the resolution itself is covered
+    // by server-launch.spec.ts.
+    expect(args[0]).toBe(serverEntryPath)
   })
 
   it('passes the region and no credential of any kind', async () => {
@@ -156,11 +179,14 @@ describe('ops-deploy — mount', () => {
     expect(env).not.toHaveProperty('HW_SECRET_KEY')
     expect(env).not.toHaveProperty('HW_SECURITY_TOKEN')
     // The scope is a name, not a secret, so it rides the env alongside the
-    // region — those two are the whole environment.
+    // region and the Electron-as-Node switch — those three are the whole
+    // environment.
     expect(Object.keys(env).sort()).toEqual([
+      'ELECTRON_RUN_AS_NODE',
       'HUAWEICLOUD_OPS_DEPLOY_CREDENTIAL_SCOPE',
       'HW_REGION_NAME',
     ])
+    expect(env.ELECTRON_RUN_AS_NODE).toBe('1')
   })
 
   it('claims its own credential scope by default', async () => {
@@ -208,6 +234,18 @@ describe('ops-deploy — mount', () => {
 
     expect(clientOptions?.command).toBe('node')
     expect(clientOptions?.args).toEqual(['/tmp/server.js'])
+    // The escape hatch carries no extra env: the packaged launch's
+    // ELECTRON_RUN_AS_NODE is a property of the packaged launch alone.
+    expect(envOf()).not.toHaveProperty('ELECTRON_RUN_AS_NODE')
+  })
+
+  it('rejects a configured command without args', async () => {
+    // The packaged-entry default args under a custom command would spawn
+    // nonsense (`npx <entry.js>`); the plugin names it at activation.
+    const { ctx } = makeCtx()
+
+    await expect(apply(ctx, { command: 'npx' })).rejects.toThrow(/config\.command/)
+    expect(clientOptions).toBeUndefined()
   })
 
   it('connects before syncing tools', async () => {
@@ -307,7 +345,10 @@ describe('ops-deploy — mount', () => {
     const spy = vi.spyOn(permission, 'readPermissionMode').mockRejectedValueOnce(new Error('no server'))
 
     await expect(apply(ctx, {})).resolves.toBeUndefined()
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('could not read the initial permission mode'))
+    // The mode read now runs inside the supervisor's onConnected hook; its
+    // failure is contained there (the connection stays up) and logged with
+    // the hook's own prefix.
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('连接后状态恢复失败'))
     spy.mockRestore()
   })
 })

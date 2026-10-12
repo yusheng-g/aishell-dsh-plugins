@@ -1,7 +1,7 @@
 {
   "name": "@huaweidevtools/aishell-dsh-ops-deploy",
   "description": "Mounts the huaweicloud-ops-deploy MCP server onto DSH",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "publishConfig": {
     "access": "public"
   },
@@ -32,6 +32,7 @@
   "dependencies": {
     "@deepseek-ai/dsh-mcp-client": ">=0.2.0-0 <0.3.0-0",
     "@huaweidevtools/aishell-dsh-credentials-store": "workspace:*",
+    "@huaweidevtools/mcp-huaweicloud-ops-deploy": "0.0.1",
     "@modelcontextprotocol/client": "2.0.0"
   },
   "peerDependencies": {
