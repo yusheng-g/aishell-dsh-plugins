@@ -1,7 +1,7 @@
 {
   "name": "@huaweidevtools/aishell-dsh-ops-deploy",
   "description": "Mounts the huaweicloud-ops-deploy MCP server onto DSH",
-  "version": "0.0.1-beta.1",
+  "version": "0.0.1-beta.2",
   "publishConfig": {
     "access": "public"
   },
