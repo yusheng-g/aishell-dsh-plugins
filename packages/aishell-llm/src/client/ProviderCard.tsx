@@ -1,16 +1,19 @@
 /**
- * The aishell row's Edit-card extension: read-only credential line + the
+ * The aishell row's Edit-card extension: a one-line readiness status + the
  * live gateway model catalog.
  *
  * The Models page's own editor for an adapter family it does not know renders
  * the host's fallback hint ("other fields live in cordis.patch.yml") with a
  * disabled Apply — nothing to edit, because the aishell profile has no fields
  * the host editor knows how to write. What the user actually needs from this
- * card is the other direction: to READ the family's state. The credentials
- * are managed by `aishell-credentials` (Settings → AI Shell), so the card
- * shows their verified state, read-only; the model catalog comes from the
- * gateway through the Host half's `api/aishell/models` route and is likewise
- * read-only — the gateway owns it.
+ * card is the other direction: to READ the family's state.
+ *
+ * Scope discipline: this page answers "can I use this provider, and what does
+ * it carry" — one readiness line whose credential fact comes from
+ * `aishell-credentials`' settings namespace (managed at Settings → AI Shell;
+ * the card never names accounts or manages anything). The model catalog comes
+ * from the gateway through the Host half's `api/aishell/models` route and is
+ * likewise read-only — the gateway owns it.
  *
  * @module @huaweidevtools/aishell-dsh-llm/client/ProviderCard
  */
@@ -32,12 +35,11 @@ interface ModelsRouteBody {
 
 /**
  * Credential presence, read from the settings namespace `aishell-credentials`
- * owns. The card only needs the two non-secret fields; reading them through
- * configForms keeps this plugin free of a second data path to the Host.
+ * owns. The card only needs the presence flag for its readiness line; the
+ * account name stays in the credentials section that owns it.
  */
 export interface CredentialSnapshot {
   readonly credentialsStored: boolean
-  readonly accessKeyIdHint: string
 }
 
 /** Full component props: the seat's owner share + the inject face. */
@@ -58,9 +60,12 @@ export interface AishellProviderCardInjected {
  *
  * The parent renders this inside the host editor's card (below its fallback
  * hint), so the visual style follows the surrounding card rather than opening
- * a panel of its own: one status line and one catalog list, no buttons — the
- * host card's Cancel stays the only control, and managing credentials belongs
- * to the AI Shell settings section.
+ * a panel of its own: one readiness line and one catalog list, no buttons —
+ * the host card's Cancel stays the only control. Readiness folds the
+ * credential fact into a single conclusion (the question this page asks is
+ * "can I use this provider", not "what are my credentials"); details and
+ * management of credentials belong to the AI Shell settings section, which
+ * the unconfigured hint names.
  */
 export function AishellProviderCard(props: AishellProviderCardProps): ReactNode {
   const status = props.useCredentials(snapshot => snapshot)
@@ -82,10 +87,27 @@ export function AishellProviderCard(props: AishellProviderCardProps): ReactNode 
   }, [])
 
   const configured = status.credentialsStored
-  const labelStyle: React.CSSProperties = {
-    display: 'inline-flex',
+  const readinessStyle: React.CSSProperties = {
+    display: 'flex',
     alignItems: 'center',
     gap: 8,
+    fontSize: 12,
+    lineHeight: '18px',
+    fontWeight: 500,
+    color: 'var(--dsw-alias-label-secondary)',
+  }
+  const readinessTextStyle: React.CSSProperties = {
+    fontWeight: 400,
+    color: configured
+      ? 'var(--dsw-alias-label-primary)'
+      : 'var(--dsw-alias-label-tertiary)',
+  }
+  const rowStyle: React.CSSProperties = {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 2,
+  }
+  const catalogLabelStyle: React.CSSProperties = {
     fontSize: 12,
     lineHeight: '18px',
     fontWeight: 500,
@@ -94,14 +116,7 @@ export function AishellProviderCard(props: AishellProviderCardProps): ReactNode 
   const valueStyle: React.CSSProperties = {
     fontSize: 12,
     lineHeight: '18px',
-    color: configured
-      ? 'var(--dsw-alias-label-primary)'
-      : 'var(--dsw-alias-label-quaternary)',
-  }
-  const rowStyle: React.CSSProperties = {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 2,
+    color: 'var(--dsw-alias-label-tertiary)',
   }
   const sectionStyle: React.CSSProperties = {
     display: 'flex',
@@ -122,30 +137,25 @@ export function AishellProviderCard(props: AishellProviderCardProps): ReactNode 
 
   return (
     <div style={sectionStyle}>
-      <div style={rowStyle}>
-        <span style={labelStyle}>
-          <span
-            style={{
-              width: 6,
-              height: 6,
-              borderRadius: '50%',
-              flex: 'none',
-              background: configured
-                ? 'var(--dsw-alias-state-success-primary)'
-                : 'var(--dsw-alias-label-quaternary)',
-            }}
-            aria-hidden="true"
-          />
-          凭据（由 AI Shell 插件管理，只读）
-        </span>
-        <span style={valueStyle}>
-          {configured
-            ? `已验证账号：${status.accessKeyIdHint || '已存储'}`
-            : '未配置 — 在 设置 → AI Shell 中保存 AK/SK'}
+      <div style={readinessStyle}>
+        <span
+          style={{
+            width: 6,
+            height: 6,
+            borderRadius: '50%',
+            flex: 'none',
+            background: configured
+              ? 'var(--dsw-alias-state-success-primary)'
+              : 'var(--dsw-alias-state-warn-label)',
+          }}
+          aria-hidden="true"
+        />
+        <span style={readinessTextStyle}>
+          {configured ? '已就绪 — 凭据已验证，可直接对话' : '未就绪 — 凭据未配置（在 设置 → AI Shell 中保存 AK/SK）'}
         </span>
       </div>
       <div style={rowStyle}>
-        <span style={labelStyle}>模型目录（来自 aishell 网关，只读）</span>
+        <span style={catalogLabelStyle}>模型目录（来自 aishell 网关，只读）</span>
         {catalogError !== undefined
           ? <span style={valueStyle}>目录获取失败：{catalogError}</span>
           : catalog === undefined
@@ -155,7 +165,7 @@ export function AishellProviderCard(props: AishellProviderCardProps): ReactNode 
                 <span style={valueStyle}>
                   {catalog.credentialsPresent
                     ? '网关未返回任何模型'
-                    : '需要凭据才能获取（先在上面配置 AK/SK）'}
+                    : '需要凭据才能获取（凭据在 设置 → AI Shell 中配置）'}
                 </span>
               )
               : (
