@@ -6,7 +6,7 @@ Mounts the [huaweicloud-ops-deploy](https://github.com/huawei-developers/mcp-hua
 
 ```
 aishell-ops-deploy apply()
-  → launches: npx -y @huaweidevtools/mcp-huaweicloud-ops-deploy@beta
+  → launches: npx -y @huaweidevtools/mcp-huaweicloud-ops-deploy@latest
     (env carries HW_REGION_NAME and the credential scope — never a secret)
   → MCP handshake → tools/list (18 tools)
   → tools registered on ctx.tools as mcp__huaweicloud-ops-deploy__<tool>
@@ -40,7 +40,7 @@ The read-only / read-write switch lives in the MCP server process, not here. The
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `command` | `string?` | `npx` | Command that launches the MCP server. |
-| `args` | `string[]?` | `['-y', '@huaweidevtools/mcp-huaweicloud-ops-deploy@beta']` | Args for the launch command. Overriding this pins the install; keep the dist-tag in step with `MCP_SERVER_TAG`. |
+| `args` | `string[]?` | `['-y', '@huaweidevtools/mcp-huaweicloud-ops-deploy@latest']` | Args for the launch command. Overriding this pins the install to a fixed build. |
 | `keyringService` | `string?` | `aishell-dsh` | Credential store service name (shared with aishell-llm/credentials). |
 | `defaultRegion` | `string?` | `cn-north-4` | Region passed to the server as `HW_REGION_NAME`. |
 | `credentialScope` | `string?` | `aishell-dsh` | Credential scope this plugin claims on the server, so DSH's stored credentials stay separate from every other client of the same server on this machine. 1-64 chars of `[a-z0-9_-]`, starting with a letter or digit. |
@@ -48,9 +48,9 @@ The read-only / read-write switch lives in the MCP server process, not here. The
 
 The row in `cordis.patch.yml` deliberately carries no `config`: overriding `args` there would silently pin the install to whatever the profile spelled, which is how a `latest` build without the 2026-07-28 capability fix once got launched while the plugin code was correct.
 
-## Why the server comes from the `beta` dist-tag
+## Why the server comes from the `latest` dist-tag
 
-The credential-elicitation path this plugin depends on first shipped on `beta` (0.0.1-beta.4). The `latest` line still probes client capabilities through the deprecated `Server.getClientCapabilities()` and answers `server not initialized` on that era. Move to `latest` once the release line catches up.
+The credential-elicitation path this plugin depends on first shipped on the `beta` line (0.0.1-beta.4) while `latest` still resolved to a build that probed client capabilities through the deprecated `Server.getClientCapabilities()` and answered `server not initialized` on this era. That build is gone from `latest`, which now resolves to the released `0.0.1` line, so the plugin no longer pins `beta`. Tracking `latest` is what lets it pick up the server's fixes without a release of its own.
 
 ## Storing credentials
 

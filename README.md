@@ -105,7 +105,18 @@ Use `--tag beta` while the version is a prerelease, so it does not become
 
 ## DSH version compatibility
 
-DSH is in developer preview — APIs may break between releases. Plugin packages declare `peerDependencies` ranges against published `@deepseek-ai/dsh-*` npm packages. When upgrading DSH, run `pnpm run typecheck` to catch API changes.
+DSH is in developer preview — APIs may break between releases. Every plugin package declares its `@deepseek-ai/dsh-*` dependencies (peer and dev alike) as:
+
+```
+>=0.2.0-0 <0.3.0-0
+```
+
+which admits the whole `0.2.x` line — including prereleases of `0.2.0` — and refuses `0.3.0` and up. Two consequences worth knowing:
+
+- **A new `0.2.x` patch is admitted automatically.** `0.2.1`, `0.2.9`, and any future patch of the line need no manifest change.
+- **A prerelease of a *later* patch is not.** semver only admits a prerelease when the range carries a comparator on that exact `major.minor.patch` with a prerelease of its own. `0.2.0-rc.1` unlocks the `0.2.0` tuple, so `0.2.1-rc.1` and `0.2.2-rc.1` fall outside. DSH ships `alpha → rc → stable` per patch, so when it opens a new patch's prerelease line the range has to be widened here — otherwise the plugins silently fail to activate on that build.
+
+When upgrading DSH, run `pnpm run typecheck` to catch API changes.
 
 ## License
 
