@@ -16,8 +16,15 @@ export const DONE = '[DONE]'
 export async function* parseSse(
   stream: ReadableStream<Uint8Array>,
 ): AsyncGenerator<string> {
+  // `new TextDecoderStream()` types its writable as WritableStream<BufferSource>
+  // in both the DOM and Node declarations, while pipeThrough's parameter wants
+  // the exact element type — an invariance clash that no lib combination
+  // satisfies. The runtime accepts any BufferSource chunk; the assertion keeps
+  // the public signature precise (callers pass byte streams) while telling the
+  // compiler what the pipe actually carries.
+  const decoder = new TextDecoderStream() as unknown as TransformStream<Uint8Array, string>
   const events = stream
-    .pipeThrough(new TextDecoderStream())
+    .pipeThrough(decoder)
     .pipeThrough(new EventSourceParserStream())
   for await (const { data } of events) {
     yield data

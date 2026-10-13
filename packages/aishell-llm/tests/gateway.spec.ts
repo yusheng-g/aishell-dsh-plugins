@@ -207,6 +207,44 @@ describe('GatewayAdapter — stream', () => {
     fetchMock.mockResolvedValueOnce({ ok: false, status: 403, text: async () => 'forbidden' })
     await expect(adapter.stream(baseOptions)[Symbol.asyncIterator]().next()).rejects.toThrow('gateway returned 403')
   })
+
+  it('appends the supported model list to a 4005 unsupported-model rejection', async () => {
+    // The pinned default model id going stale is the failure this diagnoses:
+    // the gateway drops the id, every fresh session gets 4005, and the error
+    // must name what the gateway currently accepts instead.
+    const adapter = makeAdapter()
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 502,
+      text: async () => '{"error":{"message":"unsupported model","type":"api_error","code":"4005"}}',
+    })
+    // The diagnostic's catalog fetch (served from the adapter's TTL cache
+    // after this one signed GET).
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ data: [{ id: 'glm-5.3-flash' }] }),
+    })
+    const error = await adapter.stream(baseOptions)[Symbol.asyncIterator]().next().then(
+      () => { throw new Error('expected the stream to reject') },
+      (e: unknown) => e as Error,
+    )
+    expect(error.message).toContain('gateway returned 502')
+    expect(error.message).toContain('currently supports: glm-5.3-flash')
+    expect(error.message).toContain('Requested: glm-5.2')
+  })
+
+  it('keeps the plain gateway message when the catalog answers nothing', async () => {
+    const adapter = makeAdapter()
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 502,
+      text: async () => '{"error":{"message":"unsupported model","type":"api_error","code":"4005"}}',
+    })
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 403 })
+    await expect(adapter.stream(baseOptions)[Symbol.asyncIterator]().next()).rejects.toThrow(
+      'gateway returned 502: {"error":{"message":"unsupported model","type":"api_error","code":"4005"}}',
+    )
+  })
 })
 
 describe('GatewayAdapter — STS token', () => {

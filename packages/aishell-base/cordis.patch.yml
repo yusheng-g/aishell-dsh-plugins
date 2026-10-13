@@ -27,3 +27,19 @@
 - insert:
     - id: aishell-huaweicloud-docs
       name: '@huaweidevtools/aishell-dsh-huaweicloud-docs'
+
+# overridden upstream rows (id-targeted; this layer applies after the official bundles)
+- id: agent-default-model
+  config: { provider: aishell, model: glm-5.3-flash }
+
+# disabled upstream rows (id-targeted; this layer applies after the official bundles)
+- id: deepseek-account
+  disabled: true
+- id: account-controller
+  disabled: true
+- id: ui-settings-account
+  disabled: true
+- id: llm-deepseek
+  disabled: true
+- id: llm-deepseek-account
+  disabled: true
