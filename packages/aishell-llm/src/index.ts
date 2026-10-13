@@ -144,19 +144,25 @@ export function apply(ctx: Context, config: Config): void {
   const store = createCredentialsStore(
     keyringService === undefined || keyringService === '' ? {} : { service: keyringService },
   )
+  // Every value below is read through a thunk, not captured: this Config is
+  // entirely Volatile, so an edit is a volatile-only loader update that commits
+  // into the same references and returns without re-running apply()
+  // (cordis-plugin-loader/lib/index.js:381-388). The adapter instance therefore
+  // outlives the values it was constructed with, and a snapshot would leave the
+  // settings surface and the wire disagreeing until the next restart.
   const adapter = new GatewayAdapter({
-    baseUrl: config.baseUrl.get(),
+    resolveBaseUrl: () => config.baseUrl.get(),
     keyring: store,
     // Resolved per request, not captured: `attachments` is provided by a
     // sibling plugin whose fiber may mount after this one, and
     // `dsh-attachment-local` is the ordinary provider of it.
     resolveAttachments: () => ctx.get('attachments'),
     resolveHostPath: hostPath => ctx.get('fs')?.processPathFromHostPath(hostPath),
-    imageBudget: {
+    resolveImageBudget: () => ({
       maxPixels: config.requestImagePixelBudget.get(),
       maxBytes: config.requestImageMaxBytes.get(),
-    },
-    maxRequestImageBytes: config.maxRequestImageBytes.get(),
+    }),
+    resolveMaxRequestImageBytes: () => config.maxRequestImageBytes.get(),
   })
   ctx.llm.registerAdapter([PROVIDER], adapter)
   // The configurable-provider directory is what the Models page joins with the

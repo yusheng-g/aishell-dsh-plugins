@@ -42,8 +42,19 @@ import type { WireModel, WireModelList } from './types.ts'
 
 /** Adapter construction options. */
 export interface GatewayAdapterOptions {
-  /** Chat API base URL (e.g. `https://api.aishell.openbuildlab.com/v1`). */
-  readonly baseUrl: string
+  /**
+   * Resolve the current chat API base URL (e.g. `https://api.aishell.openbuildlab.com/v1`).
+   *
+   * A reader, not a value, for the same reason `resolveAttachments` is: this
+   * plugin's whole Config is `Volatile`, so a settings edit is a
+   * volatile-only update. The loader commits such an update into the existing
+   * references and returns without re-running `apply()`
+   * (`cordis-plugin-loader/lib/index.js:381-388`), which means the adapter
+   * instance outlives the value it was built with. A captured string would
+   * leave the settings surface showing the new endpoint while requests kept
+   * going to the old one — silently, and for the life of the process.
+   */
+  readonly resolveBaseUrl: () => string
   /** Credential store for reading AK/SK. */
   readonly keyring: CredentialsStore
   /**
@@ -56,10 +67,13 @@ export interface GatewayAdapterOptions {
   readonly resolveAttachments?: () => AttachmentStore | undefined
   /** Mounted filesystem provider, mapped into the tool execution world for image handle paths. */
   readonly resolveHostPath?: (hostPath: string) => string | undefined
-  /** Per-image projection policy applied to the gateway's request images. */
-  readonly imageBudget: ImageRequestBudget
-  /** Accumulated represented base64 bytes one request may carry before images must be offloaded. */
-  readonly maxRequestImageBytes: number
+  /**
+   * Resolve the per-image projection policy, read per request so a budget edit
+   * takes effect without a reload — same reasoning as `resolveBaseUrl`.
+   */
+  readonly resolveImageBudget: () => ImageRequestBudget
+  /** Resolve accumulated represented base64 bytes one request may carry before images must be offloaded. */
+  readonly resolveMaxRequestImageBytes: () => number
 }
 
 /** Credential store account names for Huawei Cloud credentials. */
@@ -211,7 +225,7 @@ export class GatewayAdapter extends LlmAdapter {
     // this argument), so a `baseUrl` with its own path segment — `/v1`, which
     // the default now has — would otherwise be signed as `/models` while being
     // requested as `/v1/models`, and the gateway would reject it.
-    const requestUrl = new URL(`${this.opts.baseUrl}${path}`)
+    const requestUrl = new URL(`${this.opts.resolveBaseUrl()}${path}`)
     const headers = sign(method, requestUrl.host, requestUrl.pathname, {}, body ?? '', creds)
     return fetch(requestUrl, {
       method,
@@ -300,8 +314,8 @@ export class GatewayAdapter extends LlmAdapter {
       )
     }
     const messages = options.messages
-    const images = await prepareRequestImages(messages, attachments, this.opts.imageBudget, options.signal)
-    assertRequestImageBudget(messages, images, this.opts.maxRequestImageBytes)
+    const images = await prepareRequestImages(messages, attachments, this.opts.resolveImageBudget(), options.signal)
+    assertRequestImageBudget(messages, images, this.opts.resolveMaxRequestImageBytes())
     // `projectOffloaded` answers a readonly list (it copies rather than
     // mutating the frozen request); `GenerateOptions.messages` is mutable, so
     // the copies are collected back into a fresh array.

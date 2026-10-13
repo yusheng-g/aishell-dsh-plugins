@@ -43,6 +43,7 @@ function makeAdapter(opts?: {
   noCredentials?: boolean
   resolveAttachments?: () => unknown
   maxRequestImageBytes?: number
+  baseUrl?: () => string
 }): GatewayAdapter {
   const keyring = createCredentialsStore({ service: 'aishell-dsh' })
   if (!opts?.noCredentials) {
@@ -50,10 +51,10 @@ function makeAdapter(opts?: {
     keyring.set('HW_SECRET_KEY', 'test-sk')
   }
   return new GatewayAdapter({
-    baseUrl: BASE_URL,
+    resolveBaseUrl: opts?.baseUrl ?? (() => BASE_URL),
     keyring,
-    imageBudget: IMAGE_BUDGET,
-    maxRequestImageBytes: opts?.maxRequestImageBytes ?? MAX_REQUEST_IMAGE_BYTES,
+    resolveImageBudget: () => IMAGE_BUDGET,
+    resolveMaxRequestImageBytes: () => opts?.maxRequestImageBytes ?? MAX_REQUEST_IMAGE_BYTES,
     ...(opts?.resolveAttachments === undefined
       ? {}
       : { resolveAttachments: opts.resolveAttachments as never }),
@@ -163,23 +164,30 @@ describe('GatewayAdapter — listModels', () => {
     // while requesting `base + path` produces a request the gateway rejects.
     // BASE_URL carries `/v2` precisely so this is exercised; the default
     // baseUrl carries `/v1` for the same reason.
-    fetchMock.mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ data: [{ id: 'glm-5.3-flash', modalities: ['text'] }] }),
-    })
-    await makeAdapter().listModels('aishell')
-    const [url, init] = fetchMock.mock.calls[0]!
+    //
+    // Time is frozen because the signed timestamp has second granularity: two
+    // signings in different seconds produce different signatures for identical
+    // input, so without this the comparison would pass or fail by luck.
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-10-13T00:00:00Z'))
+    try {
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ data: [{ id: 'glm-5.3-flash', modalities: ['text'] }] }),
+      })
+      await makeAdapter().listModels('aishell')
+      const [url, init] = fetchMock.mock.calls[0]!
+      const requestUrl = new URL(String(url))
+      expect(requestUrl.pathname).toBe('/v2/models')
 
-    // Prove the signer saw the same path the request carries: recompute the
-    // signature from the request's own pathname and compare.
-    const { sign } = await import('@huaweidevtools/aishell-dsh-credentials-store/signer')
-    const expected = sign('GET', new URL(String(url)).host, new URL(String(url)).pathname, {}, '',
-      { ak: 'test-ak', sk: 'test-sk' })
-    // Dates differ between the two calls, so compare the credential scope
-    // (which embeds the signed path) rather than the whole header.
-    const scopeOf = (auth: string): string => auth.split('/').slice(-2).join('/')
-    expect(scopeOf(init.headers.Authorization)).toBe(scopeOf(expected.Authorization))
-    expect(new URL(String(url)).pathname).toBe('/v2/models')
+      // Recompute from the request's own URL: byte-identical only when the
+      // signer saw the same method, host, path and body.
+      const { sign } = await import('@huaweidevtools/aishell-dsh-credentials-store/signer')
+      const expected = sign('GET', requestUrl.host, requestUrl.pathname, {}, '', { ak: 'test-ak', sk: 'test-sk' })
+      expect(init.headers.Authorization).toBe(expected.Authorization)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('returns empty array on fetch error', async () => {
@@ -310,10 +318,10 @@ describe('GatewayAdapter — STS token', () => {
     keyring.set('HW_SECRET_KEY', 'test-sk')
     keyring.set('HW_SECURITY_TOKEN', 'test-sts-token')
     const adapter = new GatewayAdapter({
-      baseUrl: BASE_URL,
+      resolveBaseUrl: () => BASE_URL,
       keyring,
-      imageBudget: IMAGE_BUDGET,
-      maxRequestImageBytes: MAX_REQUEST_IMAGE_BYTES,
+      resolveImageBudget: () => IMAGE_BUDGET,
+      resolveMaxRequestImageBytes: () => MAX_REQUEST_IMAGE_BYTES,
     })
 
     fetchMock.mockResolvedValueOnce({
@@ -508,4 +516,70 @@ describe('GatewayAdapter — image input', () => {
     await expect(broken.stream(imageOptions())[Symbol.asyncIterator]().next())
       .rejects.toThrow(/no such attachment/)
   })
+})
+
+describe('GatewayAdapter — configuration stays live', () => {
+  beforeEach(() => {
+    keyringStore.clear()
+    fetchMock.mockReset()
+  })
+
+  /** Streams one trivial completion, so `signedFetch` runs and records a call. */
+  async function drain(adapter: GatewayAdapter): Promise<void> {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      body: sseStream([JSON.stringify({ choices: [{ finish_reason: 'stop' }] }), '[DONE]']),
+      text: async () => '',
+    })
+    for await (const _ of adapter.stream(baseOptions)) { void _ }
+  }
+
+  it('uses the endpoint the reader returns now, not the one it was built with', async () => {
+    // The bug this guards: every field of this plugin's Config is Volatile, so
+    // a settings edit is a volatile-only loader update — it commits into the
+    // existing references and returns without re-running apply()
+    // (cordis-plugin-loader/lib/index.js:381-388). The adapter therefore
+    // outlives its construction-time values, and capturing them left the
+    // settings surface and the wire disagreeing until a restart.
+    let baseUrl = 'https://old.example.com/v1'
+    const adapter = makeAdapter({ baseUrl: () => baseUrl })
+
+    await drain(adapter)
+    expect(String(fetchMock.mock.calls[0]![0])).toBe('https://old.example.com/v1/chat/completions')
+
+    baseUrl = 'https://new.example.com/v1'
+    await drain(adapter)
+    expect(String(fetchMock.mock.calls[1]![0])).toBe('https://new.example.com/v1/chat/completions')
+  })
+
+  it('signs against the endpoint it actually requests after an edit', async () => {
+    // Re-reading the URL is not enough: the signature covers the canonical URI,
+    // so the path has to come from the same URL the request uses. Time is
+    // frozen so the recomputation is byte-identical rather than lucky.
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-10-13T00:00:00Z'))
+    try {
+      await signingAfterEdit()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  async function signingAfterEdit(): Promise<void> {
+    let baseUrl = 'https://old.example.com/v1'
+    const adapter = makeAdapter({ baseUrl: () => baseUrl })
+
+    await drain(adapter)
+    baseUrl = 'https://new.example.com/v2'
+    await drain(adapter)
+
+    const [url, init] = fetchMock.mock.calls[1]!
+    const requestUrl = new URL(String(url))
+    expect(requestUrl.pathname).toBe('/v2/chat/completions')
+
+    const { sign } = await import('@huaweidevtools/aishell-dsh-credentials-store/signer')
+    const expected = sign('POST', requestUrl.host, requestUrl.pathname, {}, init.body as string,
+      { ak: 'test-ak', sk: 'test-sk' })
+    expect(init.headers.Authorization).toBe(expected.Authorization)
+  }
 })
