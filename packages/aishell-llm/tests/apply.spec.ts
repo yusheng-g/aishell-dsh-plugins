@@ -125,7 +125,7 @@ describe('aishell-llm — apply registrations', () => {
     apply(ctx, Config({}))
     // A resolved default profile must not sign requests at a blank endpoint.
     const resolved = Config({})
-    expect(resolved.baseUrl.get()).toBe('https://api.aishell.openbuildlab.com')
+    expect(resolved.baseUrl.get()).toBe('https://api.aishell.openbuildlab.com/v1')
     expect(resolved.keyringService.get()).toBeUndefined()
   })
 
@@ -154,5 +154,31 @@ describe('aishell-llm — apply registrations', () => {
       credentialsPresent: true,
       models: [{ id: 'glm-5.3-flash', inputModalities: ['text'] }],
     })
+  })
+
+  it('reports credentialsPresent false for an empty catalog when no credentials are stored', async () => {
+    // The card's empty state is the one place a fresh user learns whether the
+    // gateway returned nothing or the request could not be signed. Both
+    // conditions produce an empty model list, so the flag — not the list — is
+    // what separates them. Hardcoding it true made the Credentials hint
+    // unreachable, which is exactly the case a new user hits.
+    const { ctx } = makeCtx('aishell-llm')
+    apply(ctx, Config({}))
+    const route = fetchRoutes.get('/api/aishell/models')!
+
+    const body = await (await route.fetch()).json()
+    expect(body.credentialsPresent).toBe(false)
+    expect(body.models).toEqual([])
+    // No credentials means no signed request was even attempted.
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('reports credentialsPresent false when only half the signing pair is stored', async () => {
+    keyringStore.set('aishell-dsh:HW_ACCESS_KEY', 'test-ak')
+    const { ctx } = makeCtx('aishell-llm')
+    apply(ctx, Config({}))
+    const route = fetchRoutes.get('/api/aishell/models')!
+    const body = await (await route.fetch()).json()
+    expect(body.credentialsPresent).toBe(false)
   })
 })

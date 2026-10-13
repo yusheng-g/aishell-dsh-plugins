@@ -67,6 +67,28 @@ export interface AishellProviderCardInjected {
  * management of credentials belong to the AI Shell settings section, which
  * the unconfigured hint names.
  */
+/**
+ * What an empty catalog means, and therefore what the card says about it.
+ *
+ * An empty model list has two unrelated causes that look identical on the
+ * wire: the gateway returned nothing, or the request was never signed because
+ * no credentials are stored. Only the second one is actionable, and it is the
+ * state every new user starts in — so it has to name the place to fix it.
+ *
+ * Extracted from the render so the branch is testable without a DOM: the
+ * repo's client-side tests cover pure logic, not components.
+ *
+ * @param catalog - the route body, or `undefined` while it is still loading.
+ * @returns the text to show, which the caller renders as-is.
+ */
+export function catalogStatusText(catalog: ModelsRouteBody | undefined): string {
+  if (catalog === undefined) return '获取中…'
+  if (catalog.models.length > 0) return ''
+  return catalog.credentialsPresent
+    ? '网关未返回任何模型'
+    : '需要凭据才能获取（凭据在 设置 → AI Shell 中配置）'
+}
+
 export function AishellProviderCard(props: AishellProviderCardProps): ReactNode {
   const status = props.useCredentials(snapshot => snapshot)
   const [catalog, setCatalog] = useState<ModelsRouteBody | undefined>(undefined)
@@ -158,33 +180,25 @@ export function AishellProviderCard(props: AishellProviderCardProps): ReactNode 
         <span style={catalogLabelStyle}>模型目录（来自 aishell 网关，只读）</span>
         {catalogError !== undefined
           ? <span style={valueStyle}>目录获取失败：{catalogError}</span>
-          : catalog === undefined
-            ? <span style={valueStyle}>获取中…</span>
-            : catalog.models.length === 0
-              ? (
-                <span style={valueStyle}>
-                  {catalog.credentialsPresent
-                    ? '网关未返回任何模型'
-                    : '需要凭据才能获取（凭据在 设置 → AI Shell 中配置）'}
-                </span>
-              )
-              : (
-                <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  {catalog.models.map(model => (
-                    <li key={model.id} style={modelStyle}>
-                      <span aria-hidden="true">·</span>
-                      <span>{model.id}</span>
-                      {model.inputModalities.length > 0
-                        ? (
-                          <span style={{ fontSize: 11, color: 'var(--dsw-alias-label-quaternary)' }}>
-                            {model.inputModalities.join(' / ')} 输入
-                          </span>
-                        )
-                        : null}
-                    </li>
-                  ))}
-                </ul>
-              )}
+          : catalog === undefined || catalog.models.length === 0
+            ? <span style={valueStyle}>{catalogStatusText(catalog)}</span>
+            : (
+              <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {catalog.models.map(model => (
+                  <li key={model.id} style={modelStyle}>
+                    <span aria-hidden="true">·</span>
+                    <span>{model.id}</span>
+                    {model.inputModalities.length > 0
+                      ? (
+                        <span style={{ fontSize: 11, color: 'var(--dsw-alias-label-quaternary)' }}>
+                          {model.inputModalities.join(' / ')} 输入
+                        </span>
+                      )
+                      : null}
+                  </li>
+                ))}
+              </ul>
+            )}
       </div>
     </div>
   )

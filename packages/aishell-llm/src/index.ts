@@ -26,13 +26,38 @@ import type {} from '@deepseek-ai/cordis-plugin-loader'
 // Type-only: pulls the ctx.connection merge (the authenticated fetch registry
 // the models-catalog route registers on).
 import type {} from '@deepseek-ai/dsh-client-connection'
+// Type-only: pulls the ctx.attachments merge. The adapter reads image request
+// versions through that service, which is resolved per request rather than
+// injected, so this import exists for the merge alone.
+import type {} from '@deepseek-ai/dsh-attachment'
+// Type-only: pulls the ctx.fs merge, so `ctx.get('fs')` below typechecks
+// against the provider's real surface instead of silently widening to `any`.
+import type {} from '@deepseek-ai/dsh-fs'
 import { createCredentialsStore } from '@huaweidevtools/aishell-dsh-credentials-store'
 import { GatewayAdapter } from './adapter.ts'
 
 export type { GatewayAdapter, GatewayAdapterOptions } from './adapter.ts'
 
-/** Default chat API base URL. */
-const DEFAULT_BASE_URL = 'https://api.aishell.openbuildlab.com'
+/** Default chat API base URL. Both `/chat/completions` and `/models` hang below `/v1`. */
+const DEFAULT_BASE_URL = 'https://api.aishell.openbuildlab.com/v1'
+
+/**
+ * Default total-pixel cap one request image is scaled into, and the encoded
+ * byte target the encoder aims for. Both match the pi-ai defaults, for the
+ * same reason: the gateway publishes no image budget, so the route needs a
+ * bound that keeps one large upload from dominating a request.
+ */
+const DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET = 4_194_304
+const DEFAULT_REQUEST_IMAGE_MAX_BYTES = 1_048_576
+
+/**
+ * Default accumulated base64 bytes one request may carry before its oldest
+ * images must be offloaded. Above this the request fails with
+ * `IMAGE_OFFLOAD_REQUIRED` and `dsh-compaction-image-offload` (mounted by
+ * `dsh-base`) replaces the oldest occurrences with placeholders. Again the
+ * pi-ai default.
+ */
+const DEFAULT_MAX_REQUEST_IMAGE_BYTES = 20_971_520
 
 /** Plugin config. */
 export interface Config {
@@ -40,6 +65,12 @@ export interface Config {
   readonly baseUrl: Volatile<string>
   /** Credential store service name; empty selects the default `'aishell-dsh'`. */
   readonly keyringService: Volatile<string | undefined>
+  /** Total-pixel cap one request image is projected into. */
+  readonly requestImagePixelBudget: Volatile<number>
+  /** Encoded-byte target for one request image. */
+  readonly requestImageMaxBytes: Volatile<number>
+  /** Accumulated base64 image bytes one request accepts before offload is required. */
+  readonly maxRequestImageBytes: Volatile<number>
 }
 
 /**
@@ -54,6 +85,9 @@ export interface Config {
 export const Config = z.object({
   baseUrl: z.string().default(DEFAULT_BASE_URL).volatile(),
   keyringService: z.string().volatile(),
+  requestImagePixelBudget: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET).volatile(),
+  requestImageMaxBytes: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_MAX_BYTES).volatile(),
+  maxRequestImageBytes: z.number().step(1).min(1).default(DEFAULT_MAX_REQUEST_IMAGE_BYTES).volatile(),
 })
 
 /** Route the Models-page card reads the live gateway catalog from. */
@@ -66,6 +100,7 @@ const MODELS_PATH = '/api/aishell/models'
  * no secret rides on it, ever (presence flags only).
  */
 export interface ModelsRouteBody {
+  /** Whether a usable AK/SK pair is stored — the fact that separates "empty catalog" from "no credentials". */
   readonly credentialsPresent: boolean
   readonly models: ReadonlyArray<{
     readonly id: string
@@ -77,12 +112,17 @@ export interface ModelsRouteBody {
  * Build the route body from the adapter's own catalog cache, so the card and
  * the pickers cannot disagree about what the gateway carries.
  *
+ * `credentialsPresent` is read from the adapter rather than assumed: without
+ * credentials `listModels` answers `[]` for a reason that is not "the gateway
+ * has no models", and the card's empty state is the one place a fresh user
+ * learns which of the two it is.
+ *
  * Returned as a plain function of the adapter so a test can pin the mapping
  * without a live context; `apply` wires it to the fetch route.
  */
 export function createModelsRoute(adapter: GatewayAdapter): () => Promise<Response> {
   return () => adapter.listModels(PROVIDER).then(models => Response.json({
-    credentialsPresent: true,
+    credentialsPresent: adapter.hasCredentials(),
     models: models.map(m => ({
       id: m.id,
       inputModalities: [...m.inputModalities ?? []],
@@ -107,6 +147,16 @@ export function apply(ctx: Context, config: Config): void {
   const adapter = new GatewayAdapter({
     baseUrl: config.baseUrl.get(),
     keyring: store,
+    // Resolved per request, not captured: `attachments` is provided by a
+    // sibling plugin whose fiber may mount after this one, and
+    // `dsh-attachment-local` is the ordinary provider of it.
+    resolveAttachments: () => ctx.get('attachments'),
+    resolveHostPath: hostPath => ctx.get('fs')?.processPathFromHostPath(hostPath),
+    imageBudget: {
+      maxPixels: config.requestImagePixelBudget.get(),
+      maxBytes: config.requestImageMaxBytes.get(),
+    },
+    maxRequestImageBytes: config.maxRequestImageBytes.get(),
   })
   ctx.llm.registerAdapter([PROVIDER], adapter)
   // The configurable-provider directory is what the Models page joins with the

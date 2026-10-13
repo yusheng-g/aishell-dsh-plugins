@@ -1,5 +1,5 @@
 /**
- * OpenAI-compatible chat-completions wire format (text-only).
+ * OpenAI-compatible chat-completions wire format.
  *
  * @module @huaweidevtools/aishell-dsh-llm/types
  */
@@ -16,6 +16,27 @@ export interface WireRequest {
   stop?: string[]
 }
 
+/** One message's content: plain text, or an ordered part list when it carries an image. */
+export type WireContent = string | WireContentPart[]
+
+/**
+ * One content part. Only the two shapes this adapter emits are declared: text,
+ * and the base64 data URL an OpenAI-compatible endpoint reads an image from.
+ * The harness's `reasoning` blocks fold into text; `file` blocks are projected
+ * to handle text by request assembly before any adapter sees them.
+ */
+export type WireContentPart = WireTextPart | WireImageUrlPart
+
+export interface WireTextPart {
+  type: 'text'
+  text: string
+}
+
+export interface WireImageUrlPart {
+  type: 'image_url'
+  image_url: { url: string }
+}
+
 /** One wire message. */
 export type WireMessage = WireSystemMessage | WireUserMessage | WireAssistantMessage | WireToolMessage
 
@@ -26,7 +47,7 @@ export interface WireSystemMessage {
 
 export interface WireUserMessage {
   role: 'user'
-  content: string
+  content: WireContent
 }
 
 export interface WireAssistantMessage {
@@ -38,6 +59,13 @@ export interface WireAssistantMessage {
 export interface WireToolMessage {
   role: 'tool'
   tool_call_id: string
+  /**
+   * Always a string, even when the tool result carried an image. OpenAI's
+   * tool message takes text only; an image from a tool result is hoisted into
+   * a separate `user` turn instead, which is what the one OpenAI-path
+   * serializer in the ecosystem does. Widening this field would produce a
+   * request that some gateways reject with 400 and others silently drop.
+   */
   content: string
 }
 
@@ -68,22 +96,18 @@ export interface WireModel {
   object?: string
   owned_by?: string
   created?: number
-  capabilities?: WireModelCapabilities
+  /**
+   * The gateway's request-modality list (`["text","image"]`) — the catalog's
+   * own answer to "what does this model accept", and the only field this
+   * adapter reads for capability. A sibling `capabilities` object is not
+   * declared: the gateway may send one, and its `image: boolean` reads like a
+   * fallback for an absent `modalities`, but nothing here consumes it, so
+   * declaring it would only suggest a fallback that does not exist.
+   */
   modalities?: string[]
   reasoning_effort?: string[]
   limits?: WireModelLimits
   pricing?: WireModelPricing
-}
-
-export interface WireModelCapabilities {
-  text?: boolean
-  image?: boolean
-  video?: boolean
-  audio?: boolean
-  streaming?: boolean
-  thinking?: boolean
-  tool_call?: boolean
-  embedding?: boolean
 }
 
 export interface WireModelLimits {

@@ -23,6 +23,29 @@ User selects aishell/<model>
 
 No intermediate API-key exchange or config fetch — every request is signed with the user's AK/SK. The credential store (OS keyring with fingerprint + memory fallback) holds the AK/SK; this adapter only reads them.
 
+## Image input
+
+The adapter carries images for models whose gateway catalog entry lists `image` in `modalities`. A model the catalog describes as text-only never receives one: `dsh-llm` projects such an image to a stable placeholder before the adapter sees it.
+
+For an image-capable model the pipeline is:
+
+```
+harness history (durable image *references*, not bytes)
+  → prepareRequestImages: one request version per attachment, via ctx.attachments
+  → byte budget check → IMAGE_OFFLOAD_REQUIRED when over
+  → projectOffloaded: occurrences an earlier offload decision marked
+  → serialize: [handle text, base64 data URL] parts on the user message
+```
+
+Two properties are worth knowing:
+
+- **Bytes are read from the attachment service, not the block.** An image block holds an opaque `attachmentId` that is deliberately neither a path nor a URL, so the adapter resolves bytes through `ctx.attachments.readImageRequest`, which also normalizes and re-encodes to the route's target size. A deployment without that service fails image requests with `UNSUPPORTED_CONTENT` rather than sending an empty turn.
+- **Tool-result images ride a separate user turn.** OpenAI's `tool` message takes text only, so an image a tool returned is hoisted into a following `user` message — the same shape the ecosystem's OpenAI-path serializer produces.
+
+Over-budget requests fail with `IMAGE_OFFLOAD_REQUIRED` and are retried by `@deepseek-ai/dsh-compaction-image-offload`, which `dsh-base` mounts: it marks the oldest occurrences offloaded, after which they travel as placeholder text. This adapter never offloads on its own.
+
+Image token accounting uses the token meter's structural estimate — this adapter implements no `imageRequestPricing`, matching `dsh-llm-pi-ai`. Image-heavy sessions are therefore approximated rather than priced per model.
+
 ## What it does NOT touch
 
 - `ctx.credentials` — DSH's own credential provider stays `dsh-credentials-local`. User-configured models and `.credentials.yaml` keep working.
@@ -43,8 +66,13 @@ dsh plugin --profile <name> add @huaweidevtools/aishell-dsh-base
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `baseUrl` | `string?` | `https://api.aishell.openbuildlab.com` | Chat API base URL. `/chat/completions` and `/models` are appended. |
+| `baseUrl` | `string?` | `https://api.aishell.openbuildlab.com/v1` | Chat API base URL. `/chat/completions` and `/models` are appended, so a base carrying its own path segment is signed and requested in full. |
 | `keyringService` | `string?` | `aishell-dsh` | Credential store service name. |
+| `requestImagePixelBudget` | `number?` | `4194304` | Total-pixel cap one request image is scaled into. |
+| `requestImageMaxBytes` | `number?` | `1048576` | Encoded-byte target for one request image. |
+| `maxRequestImageBytes` | `number?` | `20971520` | Accumulated base64 image bytes one request accepts before the oldest images must be offloaded. |
+
+The three image fields share `dsh-llm-pi-ai`'s defaults: the gateway publishes no image budget of its own, so the route supplies one.
 
 ## Storing credentials
 

@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { CredentialsStore } from '@huaweidevtools/aishell-dsh-credentials-store'
+import { LlmError, createUserMessage } from '@deepseek-ai/dsh-llm'
 
 // In-memory keyring, injected below.
 //
@@ -36,13 +35,29 @@ __setKeyringModule({ Entry: MockEntry })
 
 const BASE_URL = 'https://test.example.com/v2'
 
-function makeAdapter(opts?: { noCredentials?: boolean }): GatewayAdapter {
+/** The plugin's own image-budget defaults; fixtures use them unless a test overrides. */
+const IMAGE_BUDGET = { maxPixels: 4_194_304, maxBytes: 1_048_576 }
+const MAX_REQUEST_IMAGE_BYTES = 20_971_520
+
+function makeAdapter(opts?: {
+  noCredentials?: boolean
+  resolveAttachments?: () => unknown
+  maxRequestImageBytes?: number
+}): GatewayAdapter {
   const keyring = createCredentialsStore({ service: 'aishell-dsh' })
   if (!opts?.noCredentials) {
     keyring.set('HW_ACCESS_KEY', 'test-ak')
     keyring.set('HW_SECRET_KEY', 'test-sk')
   }
-  return new GatewayAdapter({ baseUrl: BASE_URL, keyring })
+  return new GatewayAdapter({
+    baseUrl: BASE_URL,
+    keyring,
+    imageBudget: IMAGE_BUDGET,
+    maxRequestImageBytes: opts?.maxRequestImageBytes ?? MAX_REQUEST_IMAGE_BYTES,
+    ...(opts?.resolveAttachments === undefined
+      ? {}
+      : { resolveAttachments: opts.resolveAttachments as never }),
+  })
 }
 
 /** Build a fake SSE ReadableStream from data payloads. */
@@ -137,10 +152,34 @@ describe('GatewayAdapter — listModels', () => {
 
     expect(fetchMock).toHaveBeenCalledOnce()
     const [url, init] = fetchMock.mock.calls[0]!
-    expect(url).toBe(`${BASE_URL}/models`)
+    expect(String(url)).toBe(`${BASE_URL}/models`)
     expect(init.method).toBe('GET')
     // Authorization must be SDK-HMAC-SHA256, not Bearer
     expect(init.headers.Authorization).toMatch(/^SDK-HMAC-SHA256 /)
+  })
+
+  it('signs the full request path, including any segment the base URL carries', async () => {
+    // The signature covers the canonical URI, so signing the relative path
+    // while requesting `base + path` produces a request the gateway rejects.
+    // BASE_URL carries `/v2` precisely so this is exercised; the default
+    // baseUrl carries `/v1` for the same reason.
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ data: [{ id: 'glm-5.3-flash', modalities: ['text'] }] }),
+    })
+    await makeAdapter().listModels('aishell')
+    const [url, init] = fetchMock.mock.calls[0]!
+
+    // Prove the signer saw the same path the request carries: recompute the
+    // signature from the request's own pathname and compare.
+    const { sign } = await import('@huaweidevtools/aishell-dsh-credentials-store/signer')
+    const expected = sign('GET', new URL(String(url)).host, new URL(String(url)).pathname, {}, '',
+      { ak: 'test-ak', sk: 'test-sk' })
+    // Dates differ between the two calls, so compare the credential scope
+    // (which embeds the signed path) rather than the whole header.
+    const scopeOf = (auth: string): string => auth.split('/').slice(-2).join('/')
+    expect(scopeOf(init.headers.Authorization)).toBe(scopeOf(expected.Authorization))
+    expect(new URL(String(url)).pathname).toBe('/v2/models')
   })
 
   it('returns empty array on fetch error', async () => {
@@ -184,7 +223,7 @@ describe('GatewayAdapter — stream', () => {
 
     expect(fetchMock).toHaveBeenCalledOnce()
     const [url, init] = fetchMock.mock.calls[0]!
-    expect(url).toBe(`${BASE_URL}/chat/completions`)
+    expect(String(url)).toBe(`${BASE_URL}/chat/completions`)
     expect(init.method).toBe('POST')
     // Authorization must be SDK-HMAC-SHA256, not Bearer
     expect(init.headers.Authorization).toMatch(/^SDK-HMAC-SHA256 /)
@@ -197,9 +236,21 @@ describe('GatewayAdapter — stream', () => {
   })
 
   it('throws MISSING_CREDENTIAL when no AK/SK', async () => {
-    const emptyKeyring = { get: () => undefined, set: () => {}, delete: () => {}, has: () => false } as unknown as CredentialsStore
-    const adapter = new GatewayAdapter({ baseUrl: BASE_URL, keyring: emptyKeyring })
-    await expect(adapter.stream(baseOptions)[Symbol.asyncIterator]().next()).rejects.toThrow('HW_ACCESS_KEY and HW_SECRET_KEY not found')
+    const adapter = makeAdapter({ noCredentials: true })
+    let caught: unknown
+    try {
+      for await (const _ of adapter.stream(baseOptions)) { void _ }
+    } catch (error: unknown) {
+      caught = error
+    }
+    // The class matters, not just the text: `MISSING_CREDENTIAL` names a
+    // configuration fact the user can fix, while `NETWORK_ERROR` names a
+    // transient fault. Asserting on the message alone let a re-wrap through.
+    expect(caught).toBeInstanceOf(LlmError)
+    expect((caught as LlmError).code).toBe('MISSING_CREDENTIAL')
+    expect((caught as Error).message).toMatch(/HW_ACCESS_KEY and HW_SECRET_KEY not found/)
+    expect((caught as Error).message).not.toMatch(/request failed/)
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('throws PROVIDER_ERROR on non-ok response', async () => {
@@ -258,7 +309,12 @@ describe('GatewayAdapter — STS token', () => {
     keyring.set('HW_ACCESS_KEY', 'test-ak')
     keyring.set('HW_SECRET_KEY', 'test-sk')
     keyring.set('HW_SECURITY_TOKEN', 'test-sts-token')
-    const adapter = new GatewayAdapter({ baseUrl: BASE_URL, keyring })
+    const adapter = new GatewayAdapter({
+      baseUrl: BASE_URL,
+      keyring,
+      imageBudget: IMAGE_BUDGET,
+      maxRequestImageBytes: MAX_REQUEST_IMAGE_BYTES,
+    })
 
     fetchMock.mockResolvedValueOnce({
       ok: true,
@@ -269,5 +325,187 @@ describe('GatewayAdapter — STS token', () => {
 
     const init = fetchMock.mock.calls[0]![1]
     expect(init.headers['x-security-token']).toBe('test-sts-token')
+  })
+})
+
+// ── image input ──
+
+describe('GatewayAdapter — image input', () => {
+  beforeEach(() => {
+    keyringStore.clear()
+    fetchMock.mockReset()
+  })
+
+  /**
+   * Stub attachment service returning fixed bytes. The real backend needs a
+   * DSH home, a decode pipeline and normalization; what matters here is that
+   * the adapter asks it for the right reference and carries the answer to the
+   * wire.
+   */
+  function stubAttachments(byteLength = 4) {
+    const reads: Array<{ id: string; target: { width: number; height: number; maxBytes: number } }> = []
+    return {
+      reads,
+      store: {
+        readImageRequest: async (
+          ref: { attachmentId: string; width: number; height: number },
+          target: { width: number; height: number; maxBytes: number },
+        ) => {
+          reads.push({ id: ref.attachmentId, target })
+          return {
+            variantId: `v-${ref.attachmentId}`,
+            attachment: ref,
+            data: Uint8Array.from({ length: byteLength }, (_, i) => i),
+            mediaType: 'image/png',
+            bytes: byteLength,
+            width: target.width,
+            height: target.height,
+            depth: 'uchar',
+            space: 'srgb',
+            hasAlpha: false,
+          }
+        },
+        // Present so the adapter's handle-text path resolves; `undefined`
+        // stands for a backend with no host-file mapping, which is exactly the
+        // shorter handle-text form. The real store implements this.
+        imageHostPath: () => undefined,
+      },
+    }
+  }
+
+  const imageBlock = (id = 'sha256:aaaaaaaaaaaaaaaa') => ({
+    type: 'image',
+    attachment: { attachmentId: id, mediaType: 'image/png', bytes: 4, width: 10, height: 10 },
+  })
+
+  function imageOptions(): GenerateOptions {
+    return {
+      ...baseOptions,
+      messages: [createUserMessage({
+        source: { kind: 'user' },
+        content: [{ type: 'text', text: 'describe this' }, imageBlock()] as never,
+      })],
+    }
+  }
+
+  function okStream() {
+    return {
+      ok: true,
+      body: sseStream([JSON.stringify({ choices: [{ finish_reason: 'stop' }] }), '[DONE]']),
+      text: async () => '',
+    }
+  }
+
+  it('sends the image as a base64 image_url part', async () => {
+    const { store, reads } = stubAttachments()
+    const adapter = makeAdapter({ resolveAttachments: () => store })
+    fetchMock.mockResolvedValueOnce(okStream())
+    for await (const _ of adapter.stream(imageOptions())) { void _ }
+
+    expect(reads).toHaveLength(1)
+    expect(reads[0]!.id).toBe('sha256:aaaaaaaaaaaaaaaa')
+    const body = JSON.parse(fetchMock.mock.calls[0]![1].body as string)
+    const parts = body.messages[0].content
+    expect(Array.isArray(parts)).toBe(true)
+    expect(parts.some((p: { type: string }) => p.type === 'image_url')).toBe(true)
+    expect(parts.find((p: { type: string }) => p.type === 'image_url').image_url.url)
+      .toBe('data:image/png;base64,AAECAw==')
+  })
+
+  it('still sends plain-string content for text-only history', async () => {
+    // The regression guard: image plumbing must not reshape ordinary requests.
+    const adapter = makeAdapter()
+    fetchMock.mockResolvedValueOnce(okStream())
+    for await (const _ of adapter.stream(baseOptions)) { void _ }
+    const body = JSON.parse(fetchMock.mock.calls[0]![1].body as string)
+    expect(body.messages[0].content).toBe('hello')
+  })
+
+  it('fails with UNSUPPORTED_CONTENT when no attachment service is mounted', async () => {
+    const adapter = makeAdapter()
+    await expect(adapter.stream(imageOptions())[Symbol.asyncIterator]().next())
+      .rejects.toThrow(/requires the durable attachment service/)
+  })
+
+  it('hoists a tool-result image into a user turn, keeping the tool message textual', async () => {
+    // OpenAI's tool message takes text only; the image rides the next user turn.
+    const { store } = stubAttachments()
+    const adapter = makeAdapter({ resolveAttachments: () => store })
+    fetchMock.mockResolvedValueOnce(okStream())
+    const options: GenerateOptions = {
+      ...baseOptions,
+      messages: [
+        createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'shot?' }] }),
+        {
+          role: 'tool',
+          toolCallId: 'call-1',
+          content: [{ type: 'text', text: 'here it is' }, imageBlock('sha256:bbbbbbbbbbbbbbbb')],
+        } as never,
+      ],
+    }
+    for await (const _ of adapter.stream(options)) { void _ }
+    const body = JSON.parse(fetchMock.mock.calls[0]![1].body as string)
+    const tool = body.messages.find((m: { role: string }) => m.role === 'tool')
+    expect(typeof tool.content).toBe('string')
+    const hoisted = body.messages.find(
+      (m: { role: string; content: unknown }) => m.role === 'user' && Array.isArray(m.content),
+    )
+    expect(hoisted).toBeDefined()
+    expect(hoisted.content.some((p: { type: string }) => p.type === 'image_url')).toBe(true)
+  })
+
+  it('surfaces IMAGE_OFFLOAD_REQUIRED from a request over the byte budget', async () => {
+    // This error is the contract with dsh-compaction-image-offload: it must
+    // escape stream() as a classified LlmError, not as a bare throw.
+    const { store } = stubAttachments(64)
+    const adapter = makeAdapter({ resolveAttachments: () => store, maxRequestImageBytes: 10 })
+    let caught: unknown
+    try {
+      for await (const _ of adapter.stream(imageOptions())) { void _ }
+    } catch (error: unknown) {
+      caught = error
+    }
+    expect(caught).toBeInstanceOf(LlmError)
+    expect((caught as LlmError).code).toBe('IMAGE_OFFLOAD_REQUIRED')
+    expect((caught as LlmError).failure.offloadImages).toBe(1)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('does not relabel an attachment-backend failure as a network error', async () => {
+    // The attachment read is not transport. If its failure were funnelled
+    // through the fetch catch, a storage error would surface as NETWORK_ERROR
+    // and the real cause would be invisible.
+    const failing = {
+      readImageRequest: async () => { throw new Error('keyring unavailable') },
+    }
+    const adapter = makeAdapter({ resolveAttachments: () => failing as never })
+    let caught: unknown
+    try {
+      for await (const _ of adapter.stream(imageOptions())) { void _ }
+    } catch (error: unknown) {
+      caught = error
+    }
+    expect(caught).toBeInstanceOf(Error)
+    expect((caught as Error).message).toMatch(/keyring unavailable/)
+    expect((caught as Error).message).not.toMatch(/request failed/)
+    expect((caught as { code?: string }).code).not.toBe('NETWORK_ERROR')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('never sends an unprepared image: a missing version fails before the request', async () => {
+    const { store } = stubAttachments()
+    // A service that silently returns nothing for the requested id.
+    const emptyStore = {
+      readImageRequest: async () => { throw new Error('no such attachment') },
+    }
+    const adapter = makeAdapter({ resolveAttachments: () => store })
+    fetchMock.mockResolvedValueOnce(okStream())
+    // Sanity: the well-behaved store does reach the wire.
+    for await (const _ of adapter.stream(imageOptions())) { void _ }
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    const broken = makeAdapter({ resolveAttachments: () => emptyStore as never })
+    await expect(broken.stream(imageOptions())[Symbol.asyncIterator]().next())
+      .rejects.toThrow(/no such attachment/)
   })
 })

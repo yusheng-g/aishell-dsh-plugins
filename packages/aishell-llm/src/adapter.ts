@@ -12,6 +12,7 @@
 import {
   LlmAdapter,
   LlmError,
+  resolveImageAttachmentAccess,
 } from '@deepseek-ai/dsh-llm'
 import type {
   GenerateOptions,
@@ -22,19 +23,43 @@ import type {
   ModelModality,
   StreamChunk,
 } from '@deepseek-ai/dsh-llm'
+import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import type { CredentialsStore } from '@huaweidevtools/aishell-dsh-credentials-store'
 import { serializeRequest } from './serialize.ts'
 import { translate } from './translate.ts'
 import { parseSse } from './sse.ts'
+import {
+  assertImageRoles,
+  assertRequestImageBudget,
+  historyHasImage,
+  prepareRequestImages,
+  projectOffloaded,
+  type ImageAccessResolver,
+  type ImageRequestBudget,
+} from './images.ts'
 import { type SignCredentials, sign } from '@huaweidevtools/aishell-dsh-credentials-store/signer'
 import type { WireModel, WireModelList } from './types.ts'
 
 /** Adapter construction options. */
 export interface GatewayAdapterOptions {
-  /** Chat API base URL (e.g. `https://api.aishell.openbuildlab.com`). */
+  /** Chat API base URL (e.g. `https://api.aishell.openbuildlab.com/v1`). */
   readonly baseUrl: string
   /** Credential store for reading AK/SK. */
   readonly keyring: CredentialsStore
+  /**
+   * Resolve the mounted attachment service, when the deployment has one.
+   *
+   * Resolved per request rather than captured at construction: the service is
+   * provided by a sibling plugin whose fiber may mount after this one, and a
+   * captured `undefined` would disable image input for the whole session.
+   */
+  readonly resolveAttachments?: () => AttachmentStore | undefined
+  /** Mounted filesystem provider, mapped into the tool execution world for image handle paths. */
+  readonly resolveHostPath?: (hostPath: string) => string | undefined
+  /** Per-image projection policy applied to the gateway's request images. */
+  readonly imageBudget: ImageRequestBudget
+  /** Accumulated represented base64 bytes one request may carry before images must be offloaded. */
+  readonly maxRequestImageBytes: number
 }
 
 /** Credential store account names for Huawei Cloud credentials. */
@@ -81,8 +106,7 @@ export class GatewayAdapter extends LlmAdapter {
     // No credentials yet — return empty WITHOUT caching, so the next call
     // (after the user saves credentials) re-fetches instead of reading a
     // cached empty list for the full TTL.
-    const creds = this.readCredentials()
-    if (!creds?.ak) return []
+    if (!this.hasCredentials()) return []
     const promise = (async () => {
       const response = await this.signedFetch('/models', 'GET', undefined, undefined)
       if (!response.ok) return []
@@ -135,6 +159,20 @@ export class GatewayAdapter extends LlmAdapter {
     }
   }
 
+  /**
+   * Whether a usable AK/SK pair is stored.
+   *
+   * The one predicate behind every "can this route do anything" question:
+   * `fetchWireModels` returns an empty catalog without it, and the Models-page
+   * card reports readiness from it. Kept in one place so the catalog and the
+   * card cannot disagree about whether this route is usable.
+   *
+   * @returns whether both halves of the signing credential are present.
+   */
+  hasCredentials(): boolean {
+    return this.readCredentials() !== undefined
+  }
+
   /** Read AK/SK (and optional SecurityToken) from the credential store. */
   private readCredentials(): SignCredentials | undefined {
     const ak = this.opts.keyring.get(AK_ACCOUNT)
@@ -168,9 +206,14 @@ export class GatewayAdapter extends LlmAdapter {
     signal?: AbortSignal,
   ): Promise<Response> {
     const creds = this.requireCredentials()
-    const url = new URL(this.opts.baseUrl)
-    const headers = sign(method, url.host, path, {}, body ?? '', creds)
-    return fetch(`${this.opts.baseUrl}${path}`, {
+    // Sign the path the request actually carries, not the relative one handed
+    // in. The signature covers the canonical URI (`signer.ts` builds it from
+    // this argument), so a `baseUrl` with its own path segment — `/v1`, which
+    // the default now has — would otherwise be signed as `/models` while being
+    // requested as `/v1/models`, and the gateway would reject it.
+    const requestUrl = new URL(`${this.opts.baseUrl}${path}`)
+    const headers = sign(method, requestUrl.host, requestUrl.pathname, {}, body ?? '', creds)
+    return fetch(requestUrl, {
       method,
       headers: {
         host: headers.host,
@@ -209,14 +252,91 @@ export class GatewayAdapter extends LlmAdapter {
       + ` — the switch also becomes your saved default. Requested: ${options.model})`
   }
 
+  /**
+   * Resolve one image occurrence's execution-world read path, when the
+   * deployment exposes one. Only enriches the handle text written beside an
+   * image; a deployment without a filesystem provider simply yields the
+   * shorter form.
+   *
+   * Deliberately unguarded, like the official adapters: this throws only for
+   * an invalid durable reference, and every reference reaching here was
+   * already validated by the `readImageRequest` that loaded its bytes — so a
+   * throw means the attachment record is inconsistent, which should surface
+   * rather than be absorbed into less informative handle text.
+   */
+  private readonly imageAccess: ImageAccessResolver = (ref) => {
+    const attachments = this.opts.resolveAttachments?.()
+    if (attachments === undefined) return undefined
+    return resolveImageAttachmentAccess(
+      attachments,
+      hostPath => this.opts.resolveHostPath?.(hostPath),
+      ref,
+    )
+  }
+
+  /**
+   * Turn the harness history into the wire body, loading image bytes on the
+   * way.
+   *
+   * Deliberately the whole image pipeline and nothing else, so `stream` stays
+   * about transport. Ordering matters and mirrors the official adapters:
+   * resolve the attachment service, prepare one request version per retained
+   * image, fail the request if the budget is exceeded (handing
+   * `dsh-compaction-image-offload` its decision), and only then project the
+   * offloaded occurrences to placeholder text — a mark set by an earlier
+   * request's offload decision, which serialization must replace rather than
+   * look up bytes for.
+   */
+  private async buildBody(options: GenerateOptions): Promise<string> {
+    if (!historyHasImage(options.messages)) {
+      return JSON.stringify(serializeRequest(options, undefined, this.imageAccess))
+    }
+    assertImageRoles(options.messages)
+    const attachments = this.opts.resolveAttachments?.()
+    if (attachments === undefined) {
+      throw new LlmError(
+        'aishell-llm image input requires the durable attachment service',
+        'UNSUPPORTED_CONTENT',
+      )
+    }
+    const messages = options.messages
+    const images = await prepareRequestImages(messages, attachments, this.opts.imageBudget, options.signal)
+    assertRequestImageBudget(messages, images, this.opts.maxRequestImageBytes)
+    // `projectOffloaded` answers a readonly list (it copies rather than
+    // mutating the frozen request); `GenerateOptions.messages` is mutable, so
+    // the copies are collected back into a fresh array.
+    const projected = [...projectOffloaded(messages, this.imageAccess)]
+    return JSON.stringify(serializeRequest(
+      { ...options, messages: projected },
+      images,
+      this.imageAccess,
+    ))
+  }
+
   override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
-    const body = JSON.stringify(serializeRequest(options))
+    // Built ahead of the transport try, deliberately: every failure this can
+    // raise is already classified (image budget, unprepared reference, missing
+    // attachment service) or belongs to the attachment backend that raised it,
+    // and none of them is a network failure. Routing them through the transport
+    // catch below would relabel a storage error as NETWORK_ERROR and strand the
+    // offload recovery listener that keys on the code. A throw here still
+    // reaches that listener: the runtime wraps `iterator.next()` — where a
+    // generator body starts — in its own try and turns the throw into a
+    // terminal failure chunk.
+    const body = await this.buildBody(options)
 
     let response: Response
     try {
       response = await this.signedFetch('/chat/completions', 'POST', body, options.signal)
     } catch (error: unknown) {
       if (options.signal?.aborted) throw error
+      // `signedFetch` can fail before any transport work: without a stored
+      // AK/SK it raises `MISSING_CREDENTIAL`, which is a configuration fact the
+      // user can act on, not a transient network fault. Re-wrapping it would
+      // hand every consumer the wrong class — and the message would nest the
+      // original inside "request failed:". Anything that already carries a
+      // code keeps it.
+      if (error instanceof LlmError) throw error
       throw new LlmError(
         `aishell-llm: request failed: ${error instanceof Error ? error.message : String(error)}`,
         'NETWORK_ERROR',
