@@ -34,6 +34,11 @@ export const CREDENTIAL_RESET_PATH = '/api/aishell/credentials/reset'
 export interface CredentialRouteDeps {
   /** The plugin's MCP client, or `undefined` before the connection is up. */
   readonly client: () => { request: unknown } | undefined
+  /**
+   * Revive the connection when it is down, before the route reports
+   * unavailable — same contract as the permission route's `revive`.
+   */
+  readonly revive?: () => Promise<{ request: unknown } | undefined>
 }
 
 /** Successful response: what the server reported clearing. */
@@ -55,7 +60,8 @@ export interface CredentialResetFailure {
  * @returns the server's report, or a failure with its own status.
  */
 export async function resetStoredCredentials(deps: CredentialRouteDeps): Promise<Response> {
-  const client = deps.client()
+  let client = deps.client()
+  if (client === undefined) client = await deps.revive?.()
   if (client === undefined) {
     return Response.json(
       { ok: false, error: 'MCP 服务器尚未连接，无法清除服务端凭据' } satisfies CredentialResetFailure,

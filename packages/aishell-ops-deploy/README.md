@@ -6,8 +6,11 @@ Mounts the [huaweicloud-ops-deploy](https://github.com/huawei-developers/mcp-hua
 
 ```
 aishell-ops-deploy apply()
-  → launches: npx -y @huaweidevtools/mcp-huaweicloud-ops-deploy@latest
-    (env carries HW_REGION_NAME and the credential scope — never a secret)
+  → resolves the server package installed beside this plugin
+    (dependency of this package, in the profile's node_modules)
+  → launches: <host executable> <server entry>
+    (env carries HW_REGION_NAME, the credential scope, and
+     ELECTRON_RUN_AS_NODE for the desktop's Electron binary — never a secret)
   → MCP handshake → tools/list (18 tools)
   → tools registered on ctx.tools as mcp__huaweicloud-ops-deploy__<tool>
   → agent calls terraform_plan / openapi_request / list_existing_resources / ...
@@ -18,6 +21,33 @@ per tool call, the plugin's client proxy:
   → the proxy answers from the credential store — no form, no environment
   → retries with inputResponses; the caller sees one ordinary tool result
 ```
+
+The default launch needs nothing from the user's machine: no system Node, no
+`npx` on PATH, no network. The host process itself is the Node runtime
+(`process.execPath`; in the desktop app that is the Electron binary, and
+`ELECTRON_RUN_AS_NODE=1` turns the child into a plain Node — embedded Node
+22.x, past the server's `engines >=20`). The server package is resolved as a
+dependency of this plugin, so the offline payload's pinned tgz is the exact
+version that runs — a field machine with only apt's nodejs and no npm works
+out of the box.
+
+The server's stderr is inherited, so in the desktop app its log lines
+("permission: starting in read_only mode", credential scope reports) mix
+into the host's log — deliberately: one place to look during diagnosis.
+
+## Connection supervision
+
+One live connection, supervised. If the spawn fails at activation, a small
+background retry series (5s/15s/45s) heals transient startup failures; after
+that, revival is lazy — every `api/aishell/permission` and
+`api/aishell/credentials/reset` request first revives a dead connection (a
+failed revive cools down 10s, so a UI poll cannot become a spawn loop) before
+reporting unavailable. A server process that dies mid-session is noticed
+through the transport's closed notification and the same revive path applies.
+Every successful (re)connection re-syncs the tool list and re-reads the
+permission mode, so a revived server restores the full surface. Connection
+failures are logged with the full launch command, so the next diagnosis
+starts from the actual spawn line.
 
 ## Why the plugin owns its own MCP connection
 
@@ -39,8 +69,8 @@ The read-only / read-write switch lives in the MCP server process, not here. The
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `command` | `string?` | `npx` | Command that launches the MCP server. |
-| `args` | `string[]?` | `['-y', '@huaweidevtools/mcp-huaweicloud-ops-deploy@latest']` | Args for the launch command. Overriding this pins the install to a fixed build. |
+| `command` | `string?` | `process.execPath` | Command that launches the MCP server. The default runs the packaged server entry under the host's own Node runtime. Set together with `args` when overriding (e.g. `command: 'npx'`, `args: ['-y', '@huaweidevtools/mcp-huaweicloud-ops-deploy@0.0.1']`). |
+| `args` | `string[]?` | `[<packaged server entry>]` | Args for the launch command. Only meaningful together with an overridden `command`; setting `command` without `args` is rejected at activation. |
 | `keyringService` | `string?` | `aishell-dsh` | Credential store service name (shared with aishell-llm/credentials). |
 | `defaultRegion` | `string?` | `cn-north-4` | Region passed to the server as `HW_REGION_NAME`. |
 | `credentialScope` | `string?` | `aishell-dsh` | Credential scope this plugin claims on the server, so DSH's stored credentials stay separate from every other client of the same server on this machine. 1-64 chars of `[a-z0-9_-]`, starting with a letter or digit. |
@@ -48,9 +78,11 @@ The read-only / read-write switch lives in the MCP server process, not here. The
 
 The row in `cordis.patch.yml` deliberately carries no `config`: overriding `args` there would silently pin the install to whatever the profile spelled, which is how a `latest` build without the 2026-07-28 capability fix once got launched while the plugin code was correct.
 
-## Why the server comes from the `latest` dist-tag
+## Why the server comes as an exact-version dependency
 
-The credential-elicitation path this plugin depends on first shipped on the `beta` line (0.0.1-beta.4) while `latest` still resolved to a build that probed client capabilities through the deprecated `Server.getClientCapabilities()` and answered `server not initialized` on this era. That build is gone from `latest`, which now resolves to the released `0.0.1` line, so the plugin no longer pins `beta`. Tracking `latest` is what lets it pick up the server's fixes without a release of its own.
+`dependencies` pins `@huaweidevtools/mcp-huaweicloud-ops-deploy@0.0.1` — the release line, exact. A moving dist-tag (whether `beta` or main's earlier `latest` pin) resolves against the registry at install time, which is precisely the network dependency the offline payload exists to eliminate (a first cold start had to download tens of MB, timing out on restricted networks).
+
+Why `0.0.1` specifically: it is byte-identical to the last beta (0.0.1-beta.9) apart from the version field — the elicitation, permission-mode, and credential-scope paths this plugin uses are unchanged between them, and it carries no dependency delta. The later releases (0.0.2+) add an HTTP transport mode this plugin does not use (stdio only) plus a new `@modelcontextprotocol/node` dependency; move the pin when a release the plugin actually needs ships, keeping it in step with the offline payload's tgz.
 
 ## Storing credentials
 
