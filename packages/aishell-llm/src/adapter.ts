@@ -82,6 +82,31 @@ const SK_ACCOUNT = 'HW_SECRET_KEY'
 const TOKEN_ACCOUNT = 'HW_SECURITY_TOKEN'
 
 /**
+ * Whether a gateway error body reports an id the gateway does not carry.
+ *
+ * Both fields are accepted because the gateway emits them from one definition
+ * and either proves the same fact; a proxy that strips one should not disable
+ * the diagnosis. A body that is not the gateway's JSON is not a match.
+ *
+ * @param text - the error response body, as received.
+ * @returns whether this is the "model not configured on this gateway" answer.
+ */
+function isModelNotFound(text: string): boolean {
+  let body: unknown
+  try {
+    body = JSON.parse(text)
+  } catch {
+    return false
+  }
+  if (typeof body !== 'object' || body === null) return false
+  const envelope = body as { error_code?: unknown, error?: unknown }
+  if (envelope.error_code === 'AISHELL.1004') return true
+  const inner = envelope.error
+  return typeof inner === 'object' && inner !== null
+    && (inner as { code?: unknown }).code === 'model_not_found'
+}
+
+/**
  * Map the gateway's `modalities` array (e.g. `["text","image"]`) to DSH's
  * `ModelModality` vocabulary. DSH currently defines only `'text' | 'image'`;
  * other modalities (audio, video) are dropped — the gateway still accepts
@@ -246,18 +271,19 @@ export class GatewayAdapter extends LlmAdapter {
   /**
    * Diagnose an "unsupported model" rejection and append what to do about it.
    *
-   * The gateway answers a model id it does not carry with code 4005. The
-   * default selection is a pinned literal (it must be readable before any
-   * credential or network call could enumerate the catalog), so the day the
-   * catalog drops that id, every fresh session fails here. Rather than leave
-   * the user to reverse-engineer the supported set, the failure itself asks
-   * the gateway (the catalog cache usually makes this a second signed GET
-   * already in flight) and names the models it currently accepts.
+   * The gateway answers a model id it does not carry with `AISHELL.1004`
+   * (`model_not_found`, HTTP 404 — see {@link isModelNotFound}). The default
+   * selection is a pinned literal (it must be readable before any credential or
+   * network call could enumerate the catalog), so the day the catalog drops
+   * that id, every fresh session fails here. Rather than leave the user to
+   * reverse-engineer the supported set, the failure itself asks the gateway
+   * (the catalog cache usually makes this a second signed GET already in
+   * flight) and names the models it currently accepts.
    *
    * Returns '' for any other failure, so the message stays untouched there.
    */
-  private async unsupportedModelHint(status: number, text: string, options: GenerateOptions): Promise<string> {
-    if (status !== 502 || !text.includes('"code":"4005"')) return ''
+  private async unsupportedModelHint(text: string, options: GenerateOptions): Promise<string> {
+    if (!isModelNotFound(text)) return ''
     const ids = (await this.fetchWireModels().catch(() => []) as readonly WireModel[])
       .map(m => m.id)
       .filter(id => id.length > 0)
@@ -361,7 +387,7 @@ export class GatewayAdapter extends LlmAdapter {
       const text = await response.text().catch(() => '')
       throw new LlmError(
         `aishell-llm: gateway returned ${response.status}: ${text}`
-        + await this.unsupportedModelHint(response.status, text, options),
+        + await this.unsupportedModelHint(text, options),
         'PROVIDER_ERROR',
         { status: response.status },
       )

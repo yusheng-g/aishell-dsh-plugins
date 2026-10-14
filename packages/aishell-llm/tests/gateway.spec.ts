@@ -267,15 +267,22 @@ describe('GatewayAdapter — stream', () => {
     await expect(adapter.stream(baseOptions)[Symbol.asyncIterator]().next()).rejects.toThrow('gateway returned 403')
   })
 
-  it('appends the supported model list to a 4005 unsupported-model rejection', async () => {
+  it('appends the supported model list to a model_not_found rejection', async () => {
     // The pinned default model id going stale is the failure this diagnoses:
-    // the gateway drops the id, every fresh session gets 4005, and the error
-    // must name what the gateway currently accepts instead.
+    // the gateway drops the id, every fresh session gets AISHELL.1004, and the
+    // error must name what the gateway currently accepts instead.
+    //
+    // The body is verbatim from the live gateway (and the shape its
+    // `internal/apierr` package renders). The previous fixture used
+    // `502` + `"code":"4005"`, which no gateway has answered since the code
+    // contract landed — so the diagnosis was dead and the test proved only
+    // that dead code stays dead.
     const adapter = makeAdapter()
     fetchMock.mockResolvedValueOnce({
       ok: false,
-      status: 502,
-      text: async () => '{"error":{"message":"unsupported model","type":"api_error","code":"4005"}}',
+      status: 404,
+      text: async () => '{"error":{"message":"unknown model: glm-5.2","type":"invalid_request_error",'
+        + '"code":"model_not_found"},"error_code":"AISHELL.1004","error_msg":"unknown model: glm-5.2"}',
     })
     // The diagnostic's catalog fetch (served from the adapter's TTL cache
     // after this one signed GET).
@@ -287,21 +294,61 @@ describe('GatewayAdapter — stream', () => {
       () => { throw new Error('expected the stream to reject') },
       (e: unknown) => e as Error,
     )
-    expect(error.message).toContain('gateway returned 502')
+    expect(error.message).toContain('gateway returned 404')
     expect(error.message).toContain('currently supports: glm-5.3-flash')
     expect(error.message).toContain('Requested: glm-5.2')
+  })
+
+  it('recognizes the rejection by the canonical error_code alone', async () => {
+    // `apierr/codes.go` designates `error_code` the contract and `error.code`
+    // the OpenAI-compatibility echo. A proxy that rewrites or drops the inner
+    // object must not silently disable the diagnosis, so either field alone
+    // is enough.
+    const adapter = makeAdapter()
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 404,
+      text: async () => '{"error_code":"AISHELL.1004","error_msg":"model not configured"}',
+    })
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ data: [{ id: 'glm-5.3-flash' }] }),
+    })
+    const error = await adapter.stream(baseOptions)[Symbol.asyncIterator]().next().then(
+      () => { throw new Error('expected the stream to reject') },
+      (e: unknown) => e as Error,
+    )
+    expect(error.message).toContain('currently supports: glm-5.3-flash')
+  })
+
+  it('leaves an unrelated failure alone even when its body carries a code', async () => {
+    // The guard must be the model-not-found fact, not "any structured error".
+    // A 500 with its own code is a different problem with a different remedy.
+    const adapter = makeAdapter()
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 500,
+      text: async () => '{"error":{"message":"internal gateway error","type":"api_error",'
+        + '"code":"internal_error"},"error_code":"AISHELL.3002"}',
+    })
+    await expect(adapter.stream(baseOptions)[Symbol.asyncIterator]().next()).rejects.toThrow(
+      'gateway returned 500: {"error":{"message":"internal gateway error","type":"api_error",'
+      + '"code":"internal_error"},"error_code":"AISHELL.3002"}',
+    )
   })
 
   it('keeps the plain gateway message when the catalog answers nothing', async () => {
     const adapter = makeAdapter()
     fetchMock.mockResolvedValueOnce({
       ok: false,
-      status: 502,
-      text: async () => '{"error":{"message":"unsupported model","type":"api_error","code":"4005"}}',
+      status: 404,
+      text: async () => '{"error":{"message":"unknown model: glm-5.2","type":"invalid_request_error",'
+        + '"code":"model_not_found"},"error_code":"AISHELL.1004","error_msg":"unknown model: glm-5.2"}',
     })
     fetchMock.mockResolvedValueOnce({ ok: false, status: 403 })
     await expect(adapter.stream(baseOptions)[Symbol.asyncIterator]().next()).rejects.toThrow(
-      'gateway returned 502: {"error":{"message":"unsupported model","type":"api_error","code":"4005"}}',
+      'gateway returned 404: {"error":{"message":"unknown model: glm-5.2","type":"invalid_request_error",'
+      + '"code":"model_not_found"},"error_code":"AISHELL.1004","error_msg":"unknown model: glm-5.2"}',
     )
   })
 })
