@@ -111,12 +111,24 @@ export function AishellHeroChip(props: AishellHeroChipProps): ReactNode {
         alignItems: 'center',
         gap: 2,
         minWidth: 0,
-        // The dock band is a column flex child of the composer stack; its
-        // entries stack vertically (the TodoPanel above is a full-width
-        // section). This chip stays at its content width and aligns right —
-        // under the input card's trailing edge, the posture the composer-dock
-        // chip holds once a conversation starts. A long account name clamps
-        // at `maxWidth` below instead of stretching the band.
+        // The dock band is a column-flex child of the composer stack, one
+        // row BELOW the hero workspace row — rendered as-is, the chip floats
+        // alone on its own line (found on the real alpha.9: the row above
+        // showed ~500px of trailing dead space and the chip hung at the far
+        // right of a mostly-empty band above the input card). Visually the
+        // chip belongs ON the workspace row's line, at its right end — the
+        // posture it held before the 0.2.1-alpha.1 base made the row's two
+        // single seats officially occupied. A negative top margin lifts the
+        // chip out of its own band onto that line; the value couples to two
+        // official constants: .heroWorkspaceRow's 28px height and the
+        // hero-phase composer stack's 8px row gap, less 3px to center this
+        // 22px pill in the 28px row. A base bump that changes either
+        // constant drifts the chip a few pixels — caught by the dist's
+        // layout verification, which measures the chip against the row.
+        // marginRight matches the row's own trailing inset so the pill ends
+        // where the row's content area ends.
+        marginTop: -33,
+        marginRight: 16,
         alignSelf: 'flex-end',
         flex: 'none',
       }}
