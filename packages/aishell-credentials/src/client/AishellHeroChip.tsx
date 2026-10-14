@@ -1,5 +1,5 @@
 /**
- * Compact account + permission chip for the New-Session hero row.
+ * Compact account + permission chip for the New-Session hero.
  *
  * The composer chip lives under the input bar, which DSH does not render until
  * a session exists — its slot is guarded by `variant === "composer" && input
@@ -7,13 +7,20 @@
  * neither the account nor the permission mode, which are exactly the two facts
  * worth checking before sending the first message.
  *
- * This renders into `conversation.hero.workspace`, which sits in the hero row
- * beside the workspace picker and the agent-preset control: the row is the
- * New-Session settings row, and these are settings. DSH passes that slot the
- * workspace picker's props (`open`, `anchorRef`, `onPick`, `onClose`) because
- * a picker was the expected occupant; we ignore them, and nothing else
- * registers there in 0.2.0-rc.1 — the picker itself is a separate hardcoded
- * component (`WorkspaceChip`), not the slot.
+ * This renders into `conversation.input.dock`, the band between the hero
+ * workspace row and the input card. That band is a `list` slot, chosen over
+ * the hero row's `single` seats precisely because both of those are held by
+ * official occupants on 0.2.1-alpha.1 — ui-workspace's WorkspacePicker in
+ * `conversation.hero.workspace` (shadowing it by `priority: -1` is what
+ * silently killed the workspace menu) and ui-agent-preset's seat in
+ * `conversation.hero.agentPreset`. A `list` entry composes beside the others
+ * (the TodoPanel precedent) instead of competing for a seat, so it cannot
+ * collide with an occupant however the base evolves.
+ *
+ * The dock band renders in BOTH the hero and the session composer (it only
+ * needs a live input zone), while the composer-dock chip covers the session
+ * posture — so this entry gates itself on `session.blank` and renders nothing
+ * once a conversation exists, keeping exactly one chip on screen at a time.
  *
  * ## Relationship to the composer chip
  *
@@ -21,7 +28,7 @@
  * as, and whether mutations are allowed — and a person should not have to
  * learn two shapes. They carry the same mark, the same colour pair, and the
  * same two affordances (open Settings, toggle the mode); they differ only in
- * the width each surface affords, which is why the hero chip clamps the
+ * the width each surface affords, which is why this chip clamps the
  * account name with `maxWidth` instead of letting it run to the row's edge.
  *
  * @module @huaweidevtools/aishell-dsh-client-credentials/client/AishellHeroChip
@@ -54,15 +61,27 @@ export interface AishellHeroChipInjected {
 
 /** Full component props: slot owner share + locale seat + inject face. */
 export type AishellHeroChipProps =
-  & PropsRuntime<'conversation.hero.workspace'>
+  & PropsRuntime<'conversation.input.dock'>
   & PropsLocale<'aishell'>
   & InjectFace<AishellHeroChipInjected>
 
 export function AishellHeroChip(props: AishellHeroChipProps): ReactNode {
+  // Every hook runs on every render, BEFORE the blank early-return below:
+  // `blank` flips to false when the first turn is accepted, and a render that
+  // skips hooks React already counted (React error #300) would crash the
+  // whole dock band — the crash the first end-to-end run caught.
+  const blank = props.useSession(session => session.blank)
   const status = props.useCredentials(snapshot => snapshot)
+  const { mode, busy, toggle } = usePermissionMode()
   const t = props.t
   const configured = Boolean(status.accessKeyIdHint)
-  const { mode, busy, toggle } = usePermissionMode()
+
+  // One chip at a time: the composer dock chip (AishellAccountHint) covers the
+  // session posture, so this entry renders only while the session is still
+  // blank — the New-Session state it exists for. When `blank` flips, the hero
+  // layout itself gives way to the docked composer, and the dock entry here
+  // renders nothing.
+  if (!blank) return null
 
   // Every control on both chips is a real <button>, which brings the keyboard
   // activation, focus ring and disabled semantics with it. These resets undo
@@ -92,13 +111,13 @@ export function AishellHeroChip(props: AishellHeroChipProps): ReactNode {
         alignItems: 'center',
         gap: 2,
         minWidth: 0,
-        // `order: 1` sorts this after the agent-preset control, which stays at
-        // the flex default of 0 — the row is a plain flex container, so this
-        // moves us past it without touching DSH's DOM. No `margin-left: auto`:
-        // that would absorb all the leftover space and strand the chip at the
-        // container's far edge, a long gap away from the control it follows.
-        // The row's own 2px gap is the intended spacing.
-        order: 1,
+        // The dock band is a column flex child of the composer stack; its
+        // entries stack vertically (the TodoPanel above is a full-width
+        // section). This chip stays at its content width and aligns right —
+        // under the input card's trailing edge, the posture the composer-dock
+        // chip holds once a conversation starts. A long account name clamps
+        // at `maxWidth` below instead of stretching the band.
+        alignSelf: 'flex-end',
         flex: 'none',
       }}
     >
