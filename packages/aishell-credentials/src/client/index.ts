@@ -22,7 +22,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 // Type-only: pulls the ctx.slots merge (the renderer owns the slot registry).
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-// Type-only: pulls the Conversation slot contracts ('conversation.composer.dock').
+// Type-only: pulls the Conversation slot contracts ('conversation.composer.dock'
+// and 'conversation.input.dock').
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 // Type-only: pulls the ctx.uiSession merge (the pending-interaction registry the
 // composer chain selects from) and its SessionPendingInteractionMap.
@@ -226,19 +227,24 @@ export function apply(ctx: ClientContext): void {
   // New-Session counterpart. The composer dock above does not render until a
   // session exists — DSH guards that slot with `variant === "composer" &&
   // sessionId !== undefined` — so a blank session showed neither the account
-  // nor the mode. This slot sits in the hero row beside the workspace picker
-  // and the agent-preset control, which is the row of New-Session settings.
-  ctx.effect(() => ctx.slots.inject('conversation.hero.workspace', () => {
+  // nor the mode. The hero row itself has no free seat for us: both of its
+  // `single` slots are taken by official occupants (ui-workspace registers
+  // the WorkspacePicker into `conversation.hero.workspace`; ui-agent-preset
+  // holds `conversation.hero.agentPreset`), and shadowing either by priority
+  // breaks the official control — exactly what the -1 registration here did
+  // to the workspace picker on 0.2.1-alpha.1. The row below the picker and
+  // above the input card is `conversation.input.dock`, a `list` slot: entries
+  // compose side by side instead of competing for one seat, so it cannot
+  // collide with an occupant however the base evolves.
+  ctx.effect(() => ctx.slots.inject('conversation.input.dock', () => {
     const dispose = ctx.slots.register({
-      name: 'conversation.hero.workspace',
-      // A `single` slot renders its LOWEST-priority entry, and the default is
-      // 0 — so a positive priority silently loses to whatever holds the slot,
-      // and this component is registered but never rendered (its `inject`
-      // callback never runs). Negative wins, which is the same trick
-      // aishell-brand uses to shadow the official brand mark. `id`/`order`
-      // also do not apply here: those belong to the multi-entry slots this
-      // plugin's other two registrations use.
-      priority: -1,
+      name: 'conversation.input.dock',
+      // A `list` slot, unlike the hero row's `single` seats: `id` + `order`
+      // place this entry among the others (the TodoPanel precedent sits at
+      // order 0) instead of competing for the seat — no priority shadowing,
+      // no occupant to displace. `order: 10` sorts after the todo panel.
+      id: 'aishell-hero',
+      order: 10,
       locale: NS,
       inject: (): AishellHeroChipInjected => ({ hooks: { credentials: status } }),
     }, AishellHeroChip)
