@@ -34,7 +34,7 @@
  * @module @huaweidevtools/aishell-dsh-client-credentials/client/AishellHeroChip
  */
 
-import { type ReactNode } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 // Type-only: pulls the Conversation slot contracts this component's props are
 // typed against.
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -76,6 +76,53 @@ export function AishellHeroChip(props: AishellHeroChipProps): ReactNode {
   const t = props.t
   const configured = Boolean(status.accessKeyIdHint)
 
+  // Placement against the official hero row. The slot seat this chip owns
+  // (conversation.input.dock) renders inside the composer STACK, a column
+  // whose children are: hero chrome, the workspace row, this band, the input
+  // card — the row's own DOM is a sibling subtree no CSS of ours can join.
+  // The pre-0.2.1 posture this chip must restore (user-verified against the
+  // shipped alpha.8: buttons pack from the left, pill right after the
+  // agent-preset control, NO margin-left:auto) therefore takes two moves:
+  // a negative top margin lifts the pill from its band onto the row's line
+  // (the value couples to the row's 28px height + the stack's 8px row gap,
+  // minus 3px to center this 22px pill in the 28px row), and a measured
+  // left offset packs it after the preset control. The offset is MEASURED,
+  // not hardcoded: at mount, walk from this wrapper up to the composer stack,
+  // find the row by its trailing preset-seat slot ([data-slot=...agentPreset]),
+  // and set marginLeft = preset.right − wrapper.left − bandPadding (negative,
+  // pulling left, because the band starts under the row's left edge).
+  // A ResizeObserver re-measures when the preset control's width changes
+  // (locale switch, long mode name); if the row or the preset control is
+  // missing (a base bump moved them), the fallback is marginLeft 0 — the
+  // pill stays in its own band under the row's start, degraded but never
+  // overlapping the official controls.
+  const wrapperRef = useRef<HTMLDivElement | null>(null)
+  const [presetOffset, setPresetOffset] = useState<number | null>(null)
+  useEffect(() => {
+    const wrapper = wrapperRef.current
+    if (wrapper === null) return
+    const measure = (): void => {
+      // The slot layer is display:contents; the effective flex parent is the
+      // first non-contents ancestor — the composer stack.
+      let stack = wrapper.parentElement
+      while (stack !== null && getComputedStyle(stack).display === 'contents') stack = stack.parentElement
+      const preset = stack?.querySelector('[data-slot="conversation.hero.agentPreset"] > *')
+        ?? stack?.querySelector('[data-slot="conversation.hero.agentPreset"]')
+        ?? null
+      if (stack === null || preset === null) { setPresetOffset(null); return }
+      const pr = preset.getBoundingClientRect()
+      const wr = wrapper.getBoundingClientRect()
+      // Gap the pre-0.2.1 row gave between controls (flex gap 2 + the pill's
+      // own leading breathing room, matching the old visual).
+      setPresetOffset(Math.round(pr.right - wr.left + 6))
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    if (wrapper.parentElement !== null) observer.observe(wrapper.parentElement)
+    const presetTimer = window.setTimeout(measure, 500)
+    return () => { observer.disconnect(); window.clearTimeout(presetTimer) }
+  }, [])
+
   // One chip at a time: the composer dock chip (AishellAccountHint) covers the
   // session posture, so this entry renders only while the session is still
   // blank — the New-Session state it exists for. When `blank` flips, the hero
@@ -106,30 +153,20 @@ export function AishellHeroChip(props: AishellHeroChipProps): ReactNode {
 
   return (
     <div
+      ref={wrapperRef}
       style={{
         display: 'inline-flex',
         alignItems: 'center',
         gap: 2,
         minWidth: 0,
-        // The dock band is a column-flex child of the composer stack, one
-        // row BELOW the hero workspace row — rendered as-is, the chip floats
-        // alone on its own line (found on the real alpha.9: the row above
-        // showed ~500px of trailing dead space and the chip hung at the far
-        // right of a mostly-empty band above the input card). Visually the
-        // chip belongs ON the workspace row's line, at its right end — the
-        // posture it held before the 0.2.1-alpha.1 base made the row's two
-        // single seats officially occupied. A negative top margin lifts the
-        // chip out of its own band onto that line; the value couples to two
-        // official constants: .heroWorkspaceRow's 28px height and the
-        // hero-phase composer stack's 8px row gap, less 3px to center this
-        // 22px pill in the 28px row. A base bump that changes either
-        // constant drifts the chip a few pixels — caught by the dist's
-        // layout verification, which measures the chip against the row.
-        // marginRight matches the row's own trailing inset so the pill ends
-        // where the row's content area ends.
+        // See the measurement effect above for the full placement law. The
+        // two constants here couple to official values: .heroWorkspaceRow's
+        // 28px height and the hero composer stack's 8px row gap (minus 3px to
+        // center this 22px pill in the 28px row). A base bump that changes
+        // either drifts the pill a few pixels — caught by the dist's layout
+        // verification, which measures the pill against the row.
         marginTop: -33,
-        marginRight: 16,
-        alignSelf: 'flex-end',
+        marginLeft: presetOffset ?? 0,
         flex: 'none',
       }}
     >
