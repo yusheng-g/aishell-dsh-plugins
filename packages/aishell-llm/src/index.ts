@@ -14,6 +14,9 @@
  * directory (`registerConfigurableProviders`), which is what the Models page
  * joins with live routes — and it carries a Config schema, without which the
  * settings mirror (and therefore the Models row) never lists this namespace.
+ * The row itself carries no card: the browser half replaces the page's
+ * Edit-card extension with a status dot beside the row's name (see
+ * `client/provider-row-shadow.ts`).
  *
  * @module @huaweidevtools/aishell-dsh-llm
  */
@@ -23,9 +26,6 @@ import z from '@deepseek-ai/schemastery'
 // Type-only: pulls the Fiber.entry merge (the Loader row whose id is this
 // entry's settings namespace).
 import type {} from '@deepseek-ai/cordis-plugin-loader'
-// Type-only: pulls the ctx.connection merge (the authenticated fetch registry
-// the models-catalog route registers on).
-import type {} from '@deepseek-ai/dsh-client-connection'
 // Type-only: pulls the ctx.attachments merge. The adapter reads image request
 // versions through that service, which is resolved per request rather than
 // injected, so this import exists for the merge alone.
@@ -35,6 +35,7 @@ import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-fs'
 import { createCredentialsStore } from '@huaweidevtools/aishell-dsh-credentials-store'
 import { GatewayAdapter } from './adapter.ts'
+import { PROVIDER_DISPLAY_NAME } from './provider-name.ts'
 
 export type { GatewayAdapter, GatewayAdapterOptions } from './adapter.ts'
 
@@ -90,54 +91,13 @@ export const Config = z.object({
   maxRequestImageBytes: z.number().step(1).min(1).default(DEFAULT_MAX_REQUEST_IMAGE_BYTES).volatile(),
 })
 
-/** Route the Models-page card reads the live gateway catalog from. */
-const MODELS_PATH = '/api/aishell/models'
-
-/**
- * The catalog the route answers with: the gateway's `/models` entries, mapped
- * to the display shape the browser card renders, plus the credential state
- * that decides which of the two postures the card shows. Detached plain data —
- * no secret rides on it, ever (presence flags only).
- */
-export interface ModelsRouteBody {
-  /** Whether a usable AK/SK pair is stored — the fact that separates "empty catalog" from "no credentials". */
-  readonly credentialsPresent: boolean
-  readonly models: ReadonlyArray<{
-    readonly id: string
-    readonly inputModalities: readonly string[]
-  }>
-}
-
-/**
- * Build the route body from the adapter's own catalog cache, so the card and
- * the pickers cannot disagree about what the gateway carries.
- *
- * `credentialsPresent` is read from the adapter rather than assumed: without
- * credentials `listModels` answers `[]` for a reason that is not "the gateway
- * has no models", and the card's empty state is the one place a fresh user
- * learns which of the two it is.
- *
- * Returned as a plain function of the adapter so a test can pin the mapping
- * without a live context; `apply` wires it to the fetch route.
- */
-export function createModelsRoute(adapter: GatewayAdapter): () => Promise<Response> {
-  return () => adapter.listModels(PROVIDER).then(models => Response.json({
-    credentialsPresent: adapter.hasCredentials(),
-    models: models.map(m => ({
-      id: m.id,
-      inputModalities: [...m.inputModalities ?? []],
-    })),
-  } satisfies ModelsRouteBody, { headers: { 'cache-control': 'no-store' } }))
-}
-
 export const name = 'aishell-llm'
-export const inject = ['llm', 'connection']
+export const inject = ['llm']
 
 /** The provider route this plugin owns. */
 export const PROVIDER = 'aishell'
 
-/** Human-readable provider name the Models page and pickers show. */
-export const PROVIDER_DISPLAY_NAME = 'AI Shell (Huawei Cloud)'
+export { PROVIDER_DISPLAY_NAME } from './provider-name.ts'
 
 export function apply(ctx: Context, config: Config): void {
   const keyringService = config.keyringService.get()
@@ -180,16 +140,4 @@ export function apply(ctx: Context, config: Config): void {
       settingsPath: [],
     },
   ])
-  // The Models page's Edit card for an unknown adapter family renders the
-  // host's fallback hint and nothing editable; the browser half of this plugin
-  // fills the card through the `settings.models.provider-card` seat (keyed by
-  // this entry's settings namespace). This route is its data source: the live
-  // catalog (the same cache `listModels` serves) with a no-store cache header,
-  // because the catalog follows the gateway, not the browser.
-  ctx.effect(() => ctx.connection.fetch.register({
-    path: MODELS_PATH,
-    methods: ['GET'],
-    requestBody: 'buffered',
-    fetch: createModelsRoute(adapter),
-  }), 'aishell-llm: models catalog route')
 }

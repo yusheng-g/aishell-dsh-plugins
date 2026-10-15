@@ -6,7 +6,9 @@
  * before the directory entry existed the page showed nothing for the route.
  * The entry's settings namespace must follow the Loader row id (it is what a
  * configuration surface addresses edits by), and the schema must exist for
- * the settings mirror to list the namespace at all.
+ * the settings mirror to list the namespace at all. The browser half carries
+ * no registration of its own — the Models row is shadowed at runtime (see
+ * provider-row-shadow.spec.ts) — so this file pins the Host half alone.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -27,17 +29,7 @@ class MockEntry {
 const { __setKeyringModule } = await import('@huaweidevtools/aishell-dsh-credentials-store')
 __setKeyringModule({ Entry: MockEntry })
 
-const fetchMock = vi.fn()
-vi.stubGlobal('fetch', fetchMock)
-
 const { apply, Config, PROVIDER, PROVIDER_DISPLAY_NAME } = await import('../src/index.ts')
-
-/** One fetch-route registration the stubbed connection service recorded. */
-interface FetchRegistration {
-  readonly path: string
-  readonly methods: readonly string[]
-  fetch: () => Promise<Response>
-}
 
 /** One adapter registration the stubbed llm service recorded. */
 interface AdapterRegistration {
@@ -48,14 +40,10 @@ interface AdapterRegistration {
 /** One directory registration the stubbed llm service recorded. */
 let directory: LlmConfigurableProvider[] | undefined
 
-/** Fetch routes the stubbed connection service holds, by path. */
-const fetchRoutes = new Map<string, FetchRegistration>()
-
 /** Minimal Context exposing only what apply() touches. */
 function makeCtx(entryId: string | undefined): { ctx: never, registered: AdapterRegistration[] } {
   const registered: AdapterRegistration[] = []
   directory = undefined
-  fetchRoutes.clear()
   const ctx = {
     fiber: entryId === undefined
       ? {}
@@ -70,14 +58,6 @@ function makeCtx(entryId: string | undefined): { ctx: never, registered: Adapter
         return () => { directory = undefined }
       },
     },
-    connection: {
-      fetch: {
-        register: (route: FetchRegistration) => {
-          fetchRoutes.set(route.path, route)
-          return () => { fetchRoutes.delete(route.path) }
-        },
-      },
-    },
     effect: (fn: () => (() => void) | void) => { fn() },
   }
   return { ctx: ctx as never, registered }
@@ -85,7 +65,6 @@ function makeCtx(entryId: string | undefined): { ctx: never, registered: Adapter
 
 beforeEach(() => {
   keyringStore.clear()
-  fetchMock.mockReset()
 })
 
 describe('aishell-llm — apply registrations', () => {
@@ -127,58 +106,5 @@ describe('aishell-llm — apply registrations', () => {
     const resolved = Config({})
     expect(resolved.baseUrl.get()).toBe('https://api.aishell.openbuildlab.com/v1')
     expect(resolved.keyringService.get()).toBeUndefined()
-  })
-
-  it('serves the gateway catalog on the models route', async () => {
-    // The browser half's provider card reads this route; serving the adapter's
-    // own listModels result is what keeps the card and the pickers from
-    // disagreeing about what the gateway carries. The route only answers with
-    // models once the store holds credentials — listModels answers [] without
-    // them (the picker-bearing catalog registers either way), so seed the pair.
-    keyringStore.set('aishell-dsh:HW_ACCESS_KEY', 'test-ak')
-    keyringStore.set('aishell-dsh:HW_SECRET_KEY', 'test-sk')
-    const { ctx } = makeCtx('aishell-llm')
-    apply(ctx, Config({}))
-    const route = fetchRoutes.get('/api/aishell/models')
-    expect(route).toBeDefined()
-    expect(route!.methods).toEqual(['GET'])
-
-    fetchMock.mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ data: [{ id: 'glm-5.3-flash', modalities: ['text'] }] }),
-    })
-    const response = await route!.fetch()
-    expect(response.headers.get('cache-control')).toBe('no-store')
-    const body = await response.json()
-    expect(body).toEqual({
-      credentialsPresent: true,
-      models: [{ id: 'glm-5.3-flash', inputModalities: ['text'] }],
-    })
-  })
-
-  it('reports credentialsPresent false for an empty catalog when no credentials are stored', async () => {
-    // The card's empty state is the one place a fresh user learns whether the
-    // gateway returned nothing or the request could not be signed. Both
-    // conditions produce an empty model list, so the flag — not the list — is
-    // what separates them. Hardcoding it true made the Credentials hint
-    // unreachable, which is exactly the case a new user hits.
-    const { ctx } = makeCtx('aishell-llm')
-    apply(ctx, Config({}))
-    const route = fetchRoutes.get('/api/aishell/models')!
-
-    const body = await (await route.fetch()).json()
-    expect(body.credentialsPresent).toBe(false)
-    expect(body.models).toEqual([])
-    // No credentials means no signed request was even attempted.
-    expect(fetchMock).not.toHaveBeenCalled()
-  })
-
-  it('reports credentialsPresent false when only half the signing pair is stored', async () => {
-    keyringStore.set('aishell-dsh:HW_ACCESS_KEY', 'test-ak')
-    const { ctx } = makeCtx('aishell-llm')
-    apply(ctx, Config({}))
-    const route = fetchRoutes.get('/api/aishell/models')!
-    const body = await (await route.fetch()).json()
-    expect(body.credentialsPresent).toBe(false)
   })
 })
