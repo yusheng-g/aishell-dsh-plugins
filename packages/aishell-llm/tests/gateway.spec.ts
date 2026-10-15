@@ -159,6 +159,43 @@ describe('GatewayAdapter — listModels', () => {
     expect(init.headers.Authorization).toMatch(/^SDK-HMAC-SHA256 /)
   })
 
+  it('prefers the wire name over the id, and falls back to the id without one', async () => {
+    // The gateway may label a model (`name`) independently of its routing id.
+    // The reserved alias is the case that motivates it: `trial` is a durable
+    // id, not a pleasant label, so the picker must show the wire name when
+    // there is one. Both branches are asserted because the fallback is what
+    // every current catalog entry relies on — the gateway sends no `name`
+    // today, and dropping it would silently blank the picker.
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        data: [
+          { id: 'trial', name: 'AI Shell 体验' },
+          { id: 'glm-5.2' },
+        ],
+      }),
+    })
+    const adapter = makeAdapter()
+    const models = await adapter.listModels('aishell')
+    expect(models[0]).toEqual({ provider: 'aishell', id: 'trial', name: 'AI Shell 体验' })
+    expect(models[1]).toEqual({ provider: 'aishell', id: 'glm-5.2', name: 'glm-5.2' })
+  })
+
+  it('resolves a labelled model to its wire name, and an unknown one to its id', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ data: [{ id: 'trial', name: 'AI Shell 体验' }] }),
+    })
+    const adapter = makeAdapter()
+    const labelled = await adapter.resolveModel('aishell', 'trial')
+    expect(labelled).toEqual({ provider: 'aishell', id: 'trial', name: 'AI Shell 体验' })
+
+    // A model the catalog does not carry has no wire name to read; the id
+    // stands in until the request itself is rejected with AISHELL.1004.
+    const absent = await adapter.resolveModel('aishell', 'glm-9.9')
+    expect(absent).toEqual({ provider: 'aishell', id: 'glm-9.9', name: 'glm-9.9' })
+  })
+
   it('signs the full request path, including any segment the base URL carries', async () => {
     // The signature covers the canonical URI, so signing the relative path
     // while requesting `base + path` produces a request the gateway rejects.

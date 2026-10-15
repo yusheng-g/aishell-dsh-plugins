@@ -38,6 +38,7 @@ import {
   type ImageRequestBudget,
 } from './images.ts'
 import { type SignCredentials, sign } from '@huaweidevtools/aishell-dsh-credentials-store/signer'
+import { PROVIDER_DISPLAY_NAME } from './provider-name.ts'
 import type { WireModel, WireModelList } from './types.ts'
 
 /** Adapter construction options. */
@@ -128,7 +129,10 @@ export class GatewayAdapter extends LlmAdapter {
   }
 
   override providerInfo(provider: string): LlmProviderInfo {
-    return { id: provider, name: 'AI Shell' }
+    // The same literal the Models row is registered with, imported rather
+    // than repeated: the picker and that row name one route, and two copies
+    // of the string is how they drift apart.
+    return { id: provider, name: PROVIDER_DISPLAY_NAME }
   }
 
   /**
@@ -161,7 +165,14 @@ export class GatewayAdapter extends LlmAdapter {
     return wireModels.map(m => ({
       provider,
       id: m.id,
-      name: m.id,
+      // `name ?? id`, the same preference the official adapters carry
+      // (`dsh-llm-deepseek`: `name: model.name ?? model.id`). The two fields
+      // answer different questions: `id` is the routing key a request must
+      // carry and the gateway must keep stable, while `name` is only ever
+      // rendered. An id chosen to be durable — a reserved alias like
+      // `trial` — is not necessarily pleasant to read, and this is what
+      // lets the label be pleasant anyway.
+      name: m.name ?? m.id,
       ...mapModalities(m.modalities),
     }))
   }
@@ -175,7 +186,10 @@ export class GatewayAdapter extends LlmAdapter {
     const base = {
       provider,
       id: model,
-      name: model,
+      // Same preference as `listModels`, and for the same reason. A model
+      // absent from the catalog has no wire name to read; the id stands in
+      // until the request itself is rejected.
+      name: wire?.name ?? model,
       ...mapModalities(wire?.modalities),
     }
     if (wire === undefined) return base

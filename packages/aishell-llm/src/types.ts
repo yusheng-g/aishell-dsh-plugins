@@ -93,6 +93,17 @@ export interface WireChunk {
 /** One model entry from the GET /models response (OpenAI-compatible). */
 export interface WireModel {
   id: string
+  /**
+   * Display name, when the gateway sends one. Outside OpenAI's own model
+   * object (which carries `id` alone), so it is an extension like the
+   * metadata below, and the gateway omits it for a model that declares none.
+   *
+   * This is the field that lets an id stay a durable routing key while the
+   * label a person reads stays free to change — the split every official
+   * adapter's `name ?? id` expresses. Without it the two roles collapse onto
+   * the id, and a reserved name like `trial` has to read well in a picker.
+   */
+  name?: string
   object?: string
   owned_by?: string
   created?: number

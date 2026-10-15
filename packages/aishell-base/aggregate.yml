@@ -26,15 +26,23 @@ override:
   # whose adapter this bundle disables (NO_ADAPTER) or whose key the user
   # never set (MISSING_CREDENTIAL).
   #
-  # Why a literal id and not "the first model in the catalog": the default is
-  # read synchronously at agent creation, before any credential or network
-  # call can enumerate the gateway's (dynamic) catalog — the harness's own
-  # design ("catalog membership is advisory"). glm-5.3-flash is the gateway's
-  # current catalog entry (verified against GET /models on 2026-10-12); when
-  # the catalog changes, update this one line — the adapter's error for an
-  # unsupported id lists the currently supported models, so the change
-  # announces itself.
-  - agent-default-model: { provider: aishell, model: glm-5.3-flash }
+  # Why the reserved id `trial` and not a real model id: the selection is
+  # read through a synchronous Config getter (dsh-agent-default-model's
+  # currentSelection()), so it cannot await a network round trip to discover
+  # what the gateway currently carries — the harness's own design ("catalog
+  # membership is advisory"). A literal real id therefore couples every fresh
+  # session in the deployment to one gateway catalog entry: the day that entry
+  # is dropped, every new session fails on its first message with
+  # AISHELL.1004 until a new bundle is published. `trial` is a reserved alias
+  # the gateway guarantees, so the catalog can move without touching this
+  # line.
+  #
+  # The name states a stage of the user's relationship to the route, not a
+  # property of whatever model it resolves to — which is what lets the gateway
+  # repoint the alias without the id becoming a lie. Its display label comes
+  # from the gateway's `name` field on the /models entry, so the id stays a
+  # durable routing key while the label stays free to change.
+  - agent-default-model: { provider: aishell, model: trial }
 disable:
   - deepseek-account
   - account-controller

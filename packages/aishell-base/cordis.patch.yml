@@ -30,7 +30,7 @@
 
 # overridden upstream rows (id-targeted; this layer applies after the official bundles)
 - id: agent-default-model
-  config: { provider: aishell, model: glm-5.3-flash }
+  config: { provider: aishell, model: trial }
 
 # disabled upstream rows (id-targeted; this layer applies after the official bundles)
 - id: deepseek-account

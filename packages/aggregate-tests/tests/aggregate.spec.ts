@@ -117,6 +117,10 @@ describe('aggregate generator — the real aishell-base manifest', () => {
     for (const id of ['deepseek-account', 'account-controller', 'ui-settings-account', 'llm-deepseek', 'llm-deepseek-account']) {
       expect(patch).toContain(`- id: ${id}\n  disabled: true`)
     }
-    expect(patch).toContain('- id: agent-default-model\n  config: { provider: aishell, model: glm-5.3-flash }')
+    // The reserved alias, not a real gateway model id: the selection is read
+    // through a synchronous Config getter that cannot await the gateway's
+    // catalog, so a literal id would couple every fresh session to one
+    // catalog entry and break them all the day that entry is dropped.
+    expect(patch).toContain('- id: agent-default-model\n  config: { provider: aishell, model: trial }')
   })
 })
