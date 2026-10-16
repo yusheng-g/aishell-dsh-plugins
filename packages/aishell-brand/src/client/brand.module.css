@@ -7,7 +7,6 @@
 .name {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   min-width: 0;
   height: 24px;
   vertical-align: middle;
@@ -20,21 +19,5 @@
   line-height: 24px;
   letter-spacing: 0.04em;
   color: var(--dsw-alias-label-primary, #1a1a1a);
-  white-space: nowrap;
-}
-
-.version {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  height: 14px;
-  padding: 0 4px;
-  margin-top: -8px;
-  border-radius: 3px;
-  color: var(--dsw-alias-label-primary-inverted, #fff);
-  background: var(--dsw-alias-label-primary, #1a1a1a);
-  font-size: 8px;
-  font-weight: 500;
-  line-height: 14px;
   white-space: nowrap;
 }
