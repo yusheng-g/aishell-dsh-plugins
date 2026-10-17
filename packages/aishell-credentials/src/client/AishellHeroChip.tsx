@@ -78,7 +78,12 @@ export function AishellHeroChip(props: AishellHeroChipProps): ReactNode {
   const t = props.t
   // Bound in apply: lands the modal on the AI Shell section, gear-click fallback.
   const openSettings = props.openSettings
+  // Two states: the account name when verified, or the unconfigured prompt. The
+  // account name is kept live by the Host's reconcile (boot verify + a rotation
+  // re-verifies on the material fingerprint changing), so the hint refreshes in
+  // place without a remount — no stored-but-unverified middle state is needed.
   const configured = Boolean(status.accessKeyIdHint)
+  const label = configured ? status.accessKeyIdHint : t('account.unconfigured')
 
   // Placement against the official hero row. The slot seat this chip owns
   // (conversation.input.dock) renders inside the composer STACK, a column
@@ -230,11 +235,13 @@ export function AishellHeroChip(props: AishellHeroChipProps): ReactNode {
       }}
     >
       {/* Mark + account name — click opens Settings on the AI Shell section,
-          same affordance as the composer chip. */}
+          same affordance as the composer chip. The label is one of two states:
+          the account name when verified, or the amber "unconfigured" prompt.
+          Colour and the mark track `configured`, not the hint. */}
       <button
         type="button"
         className={CHIP_CLASS}
-        aria-label={configured ? status.accessKeyIdHint : t('account.unconfigured')}
+        aria-label={label}
         onClick={openSettings}
         style={{
           ...pillStyle,
@@ -243,7 +250,7 @@ export function AishellHeroChip(props: AishellHeroChipProps): ReactNode {
           overflow: 'hidden',
           textOverflow: 'ellipsis',
         }}
-        title={configured ? status.accessKeyIdHint : t('account.unconfigured')}
+        title={label}
       >
         <svg
           aria-hidden
@@ -253,9 +260,9 @@ export function AishellHeroChip(props: AishellHeroChipProps): ReactNode {
           fill="currentColor"
           style={{
             // Same mark and same colour as the composer chip: brand red once
-            // credentials are configured, warning amber before. Nothing here
-            // is a status dot — the mark is the brand, and the two chips
-            // report the same state the same way.
+            // credentials are verified, warning amber before. Nothing here is a
+            // status dot — the mark is the brand, and the two chips report the
+            // same state the same way.
             color: configured ? HUAWEI_RED : 'var(--dsw-alias-state-warn-label)',
             flex: 'none',
           }}
@@ -263,7 +270,7 @@ export function AishellHeroChip(props: AishellHeroChipProps): ReactNode {
           <path d={HUAWEI_LOGO_PATH} />
         </svg>
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-          {configured ? status.accessKeyIdHint : t('account.unconfigured')}
+          {label}
         </span>
       </button>
       {configured && (

@@ -65,9 +65,13 @@ export type AishellAccountHintProps =
 export function AishellAccountHint(props: AishellAccountHintProps): ReactNode {
   const status = props.useCredentials(snapshot => snapshot)
   const hint = status.accessKeyIdHint
+  // Two states: the account name when verified, or the unconfigured prompt. The
+  // account name is kept live by the Host's reconcile (boot verify + a rotation
+  // re-verifies on the material fingerprint changing), so the hint refreshes in
+  // place without a remount — no stored-but-unverified middle state is needed.
   const configured = Boolean(hint)
   const t = props.t
-  // Bound in apply: lands the modal on the AI Shell section, gear-click fallback.
+  const label = configured ? hint : t('account.unconfigured')
   const openSettings = props.openSettings
   // Shared with the hero chip so the two surfaces cannot drift apart.
   const { mode, busy, toggle } = usePermissionMode()
@@ -116,11 +120,13 @@ export function AishellAccountHint(props: AishellAccountHintProps): ReactNode {
 
   return (
     <div ref={ref} style={{ display: 'inline-flex', alignItems: 'center', gap: 0, marginLeft: 'auto', flex: 'none' }}>
-      {/* Mark + account name — click opens Settings on the AI Shell section */}
+      {/* Mark + account name — click opens Settings on the AI Shell section.
+          The label is one of two states: the account name when verified, or the
+          amber "unconfigured" prompt. Colour and the mark track `configured`. */}
       <button
         type="button"
         className={CHIP_CLASS}
-        aria-label={configured ? hint : t('account.unconfigured')}
+        aria-label={label}
         onClick={openSettings}
         style={{
           ...pillStyle,
@@ -131,7 +137,7 @@ export function AishellAccountHint(props: AishellAccountHintProps): ReactNode {
           overflow: 'hidden',
           textOverflow: 'ellipsis',
         }}
-        title={configured ? hint : t('account.unconfigured')}
+        title={label}
       >
         <svg
           aria-hidden
@@ -140,9 +146,9 @@ export function AishellAccountHint(props: AishellAccountHintProps): ReactNode {
           viewBox="0 0 24 24"
           fill="currentColor"
           style={{
-            // Brand red when credentials are configured, warning colour when
-            // not — this mark reports whether credentials are set, so it must
-            // not borrow the green/amber pair the mode button uses to report
+            // Brand red when credentials are verified, warning colour when not —
+            // this mark reports whether credentials are set, so it must not
+            // borrow the green/amber pair the mode button uses to report
             // severity. Two different questions, two different palettes.
             color: configured ? HUAWEI_RED : 'var(--dsw-alias-state-warn-label)',
             flex: 'none',
@@ -151,7 +157,7 @@ export function AishellAccountHint(props: AishellAccountHintProps): ReactNode {
           <path d={HUAWEI_LOGO_PATH} />
         </svg>
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-          {configured ? hint : t('account.unconfigured')}
+          {label}
         </span>
       </button>
       {configured && (

@@ -26,6 +26,13 @@ export interface CredentialStatus {
   readonly hasAccessKey: boolean
   readonly hasSecretKey: boolean
   readonly hasSecurityToken: boolean
+  /**
+   * Whether credentials reached the store, as the Host entry records it. Drives
+   * the `has*` presence flags the Settings section's status dots read; the
+   * account chips key on {@link accessKeyIdHint} instead (two states: verified
+   * account name, or unconfigured).
+   */
+  readonly credentialsStored: boolean
   readonly accessKeyIdHint: string
   readonly lastError: string
 }

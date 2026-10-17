@@ -30,6 +30,10 @@ import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import { createCredentialsStore, type CredentialsStore } from '@huaweidevtools/aishell-dsh-credentials-store'
 import { sign } from '@huaweidevtools/aishell-dsh-credentials-store/signer'
+import {
+  createCredentialReconciler,
+  type RecordStatus,
+} from './reconcile.ts'
 
 /** Plugin config — non-secret status the browser half reads. */
 export interface Config {
@@ -330,8 +334,35 @@ export function apply(ctx: Context, config: Config): void {
   // without the Loader, where there is no profile document to record status in.
   const ns = ctx.fiber.entry?.options.id
 
+  // Memory mirror of the status this plugin last recorded.
+  //
+  // `recordStatus` writes through `ctx.settings.mutate`, which persists into
+  // the profile patch and flows back into this plugin's volatile config via
+  // the loader's `_commitVolatile` (see docs/memory.md §3.2). The mirror is
+  // kept anyway for two reasons the config path does not cover:
+  //   1. `mutate` is async; `config.accessKeyIdHint.get()` only reflects a
+  //      write after `_commitVolatile` runs. The GET route reads the mirror so
+  //      `accountName` is correct the instant `recordStatus` returned.
+  //   2. When this entry is mounted without a Loader row (`ns === undefined`),
+  //      `recordStatus` is a no-op — the mirror is then the only readback the
+  //      GET route has.
+  let recordedStored = config.credentialsStored.get() === true
+  let recordedHint: string | null = config.accessKeyIdHint.get() || null
+
   /** Record the non-secret status the browser half reads; a refused write only logs. */
-  const recordStatus = (ops: Parameters<typeof ctx.settings.mutate>[1]): void => {
+  const recordStatus: RecordStatus = (ops) => {
+    // Mirror first, so the reconcile baseline and the GET route readback track
+    // every write path (save, clear, reconcile) without waiting for the async
+    // settings write to flow back into config.
+    for (const op of ops) {
+      if (op.path[0] === 'credentialsStored') {
+        recordedStored = op.op === 'set' && op.value === true
+      } else if (op.path[0] === 'accessKeyIdHint') {
+        recordedHint = op.op === 'set' && typeof op.value === 'string' && op.value.length > 0
+          ? op.value
+          : null
+      }
+    }
     if (ns === undefined) return
     void ctx.settings.mutate(ns, ops).catch((error: unknown) => {
       // The route already answered the browser; a refused status write only
@@ -344,8 +375,24 @@ export function apply(ctx: Context, config: Config): void {
     store,
     verify: verifyCredentials,
     recordStatus,
-    hint: () => config.accessKeyIdHint.get(),
+    // Read the mirror, not config: the mirror is updated synchronously inside
+    // `recordStatus`, so the GET route answers with the value just written
+    // even before `_commitVolatile` flows it back into config.
+    hint: () => recordedHint ?? '',
     notifyChanged: () => { ctx.emit('aishell/credentials-updated') },
+  })
+
+  // Re-derives `credentialsStored` and `accessKeyIdHint` from the store: on
+  // boot, on a timer, and on every GET. Replaces the old one-shot else-if boot
+  // check, which could not see credentials written after boot and never
+  // reached its verify branch on the boot where `credentialsStored` flipped.
+  const reconciler = createCredentialReconciler({
+    store,
+    verify: verifyCredentials,
+    recordStatus,
+    readStored: () => recordedStored,
+    readHint: () => recordedHint,
+    accounts: { accessKey: AK_ACCOUNT, secretKey: SK_ACCOUNT, securityToken: TOKEN_ACCOUNT },
   })
 
   // ── The credential form ──────────────────────────────────────────────────
@@ -409,13 +456,16 @@ export function apply(ctx: Context, config: Config): void {
   }), 'aishell-credentials: resume the waiting call')
 
   // One registration per path: the route registry keys on the path and holds a
-  // method set, so GET and POST on the same path must share one entry.
+  // method set, so GET and POST on the same path must share one entry. The GET
+  // arm also reconciles: a browser or operator checking status hands the
+  // reconciler a chance to pick up a store change the timer has not ticked on
+  // yet, so the answer is never stale by more than the call's own latency.
   ctx.effect(() => ctx.connection.fetch.register({
     path: CREDENTIALS_PATH,
     methods: ['GET', 'POST'],
     requestBody: 'buffered',
     fetch: (request: Request): Promise<Response> => (
-      request.method === 'GET' ? routes.get() : routes.save(request)
+      request.method === 'GET' ? (reconciler.reconcile(), routes.get()) : routes.save(request)
     ),
   }), 'aishell-credentials: credentials route')
 
@@ -423,7 +473,11 @@ export function apply(ctx: Context, config: Config): void {
     path: CLEAR_PATH,
     methods: ['POST'],
     requestBody: 'buffered',
-    fetch: routes.clear,
+    // The clear route wipes the store; the reconciler's verify baseline must be
+    // dropped too, so an in-flight verification whose `.then` lands after the
+    // clear is fenced out (it re-checks the store, and the baseline no longer
+    // matches the cleared material).
+    fetch: () => { reconciler.resetVerifyBaseline(); return routes.clear() },
   }), 'aishell-credentials: clear route')
 
   // The person declined to enter credentials. Fail the blocked call now rather
@@ -438,32 +492,16 @@ export function apply(ctx: Context, config: Config): void {
     },
   }), 'aishell-credentials: dismiss route')
 
-  // The keyring is the source of truth, so on boot the stored flag is made to
-  // agree with it. Verification is deliberately not repeated here: a transient
-  // network failure must never rewrite a credential the user already stored.
-  const stored = config.credentialsStored.get()
-  const ak = store.get(AK_ACCOUNT)
-  const sk = store.get(SK_ACCOUNT)
-  if (stored && !(ak && sk)) {
-    recordStatus([
-      { op: 'set', path: ['credentialsStored'], value: false },
-      { op: 'unset', path: ['accessKeyIdHint'] },
-    ])
-  } else if (!stored && ak && sk) {
-    recordStatus([{ op: 'set', path: ['credentialsStored'], value: true }])
-  } else if (ak && sk && config.accessKeyIdHint.get() === '') {
-    // Credentials are present but no account name was ever recorded (a fresh
-    // keyring, or a hint lost with the profile). Re-verify to fill it in; a
-    // failure leaves the stored credential untouched.
-    void verifyCredentials(ak, sk, store.get(TOKEN_ACCOUNT))
-      .then((accountName) => {
-        recordStatus([{ op: 'set', path: ['accessKeyIdHint'], value: accountName }])
-      })
-      .catch(() => {
-        // Unreachable or rejected on boot: leave the credential alone and let
-        // the chip fall back to its unconfigured prompt.
-      })
-  }
+  // Re-derive the status from the store now (boot) and on a timer, so a
+  // credential written after boot — the env's `sync-hw-creds` writes the
+  // keyring every minute, and the first write can land after this plugin
+  // started — surfaces in the UI within the next tick, without a restart.
+  // Steady state costs two keyring reads (kernel syscalls, microsecond-scale);
+  // status writes and IAM verifications happen only on a transition.
+  reconciler.reconcile()
+  const reconcileTimer = setInterval(reconciler.reconcile, 30_000)
+  ctx.effect(() => () => clearInterval(reconcileTimer),
+    'aishell-credentials: status reconcile timer')
 
   // The browser half renders its own settings section; suppress the auto-generated page.
   ctx.effect(() => ctx.settings.configure({ auto: false }, ctx.fiber))

@@ -180,6 +180,7 @@ export function apply(ctx: ClientContext): void {
     hasAccessKey: false,
     hasSecretKey: false,
     hasSecurityToken: false,
+    credentialsStored: false,
     accessKeyIdHint: '',
     lastError: '',
   })
@@ -190,6 +191,9 @@ export function apply(ctx: ClientContext): void {
       hasAccessKey: stored,
       hasSecretKey: stored,
       hasSecurityToken: stored,
+      // Drives the Settings section's status dots; the account chips read
+      // `accessKeyIdHint` for their two-state judgement instead.
+      credentialsStored: stored,
       accessKeyIdHint: value?.accessKeyIdHint ?? '',
       lastError: value?.lastError ?? '',
     })
