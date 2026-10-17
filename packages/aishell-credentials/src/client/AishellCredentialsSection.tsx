@@ -166,7 +166,7 @@ export function AishellCredentialsSection(props: AishellCredentialsSectionProps)
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 720, color: 'var(--dsw-alias-label-primary)' }}>
       <div>
         <h2 style={{ margin: '0 0 4px', fontSize: 16, lineHeight: '24px', fontWeight: 500, color: 'var(--dsw-alias-label-primary)' }}>
-          AI Shell
+          Credentials
         </h2>
         <p style={{ margin: 0, fontSize: 14, lineHeight: '22px', color: 'var(--dsw-alias-label-tertiary)' }}>
           {t('section.settings.summary')}
@@ -175,9 +175,6 @@ export function AishellCredentialsSection(props: AishellCredentialsSectionProps)
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12, borderTop: '0.5px solid var(--dsw-alias-border-l4)', paddingTop: 12 }}>
         <div>
-          <h3 style={{ margin: '0 0 4px', fontSize: 14, lineHeight: '20px', fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>
-            {t('section.credentials.title')}
-          </h3>
           <p style={{ margin: 0, fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' }}>
             {t('section.credentials.hint.prefix')}{' '}
             <a

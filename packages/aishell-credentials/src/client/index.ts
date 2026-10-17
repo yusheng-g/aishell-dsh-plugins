@@ -202,7 +202,7 @@ export function apply(ctx: ClientContext): void {
       name: 'settings.section',
       id: 'aishell',
       order: 50,
-      label: () => 'AI Shell',
+      label: () => 'Credentials',
       // The section formats every string through the `aishell` dictionary.
       // Declaring the namespace here is what hands it the `t` seat — without
       // it the component falls back to whatever strings its JSX carries.

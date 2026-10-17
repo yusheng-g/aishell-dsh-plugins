@@ -21,8 +21,7 @@ export const zh = {
   'mode.switchToReadwrite': '切换为读写模式',
 
   // Settings section — headings and prose.
-  'section.settings.summary': '华为云 AI Shell 设置。',
-  'section.credentials.title': '凭据',
+  'section.settings.summary': '华为云 IAM 凭据。',
   'section.credentials.hint.prefix': '需要进行华为云 IAM 认证，建议从',
   'section.credentials.hint.link': 'API Explorer',
   'section.credentials.hint.suffix': '获取临时凭据，避免使用永久凭据。',
@@ -68,8 +67,7 @@ export const en = {
   'mode.switchToReadwrite': 'Switch to read-write mode',
 
   // Settings section — headings and prose.
-  'section.settings.summary': 'Huawei Cloud AI Shell settings.',
-  'section.credentials.title': 'Credentials',
+  'section.settings.summary': 'Huawei Cloud IAM Credentials.',
   'section.credentials.hint.prefix': 'Authenticate against Huawei Cloud IAM. Obtain temporary credentials from',
   'section.credentials.hint.link': 'API Explorer',
   'section.credentials.hint.suffix': 'and avoid permanent ones.',
