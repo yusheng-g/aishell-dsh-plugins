@@ -45,7 +45,7 @@ import type { CredentialStatus } from './credential-status.ts'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { usePermissionMode } from './permission-mode.ts'
 import { CHIP_CLASS, HUAWEI_LOGO_PATH, HUAWEI_RED, ensureChipStyles } from './huawei-mark.ts'
-import { openSettings } from './open-settings.ts'
+import type { OpenSettingsCallback } from './open-settings.ts'
 
 // Inject the shared hover/focus rule once at module load. Both chips call
 // this; the id guard inside makes the second call a no-op.
@@ -57,6 +57,8 @@ export interface AishellHeroChipInjected {
     /** Credential presence + account hint, rebound by the renderer as useCredentials. */
     credentials: SnapshotStore<CredentialStatus>
   }
+  /** Opens Settings landed on the AI Shell section (falls back to the gear click). */
+  openSettings: OpenSettingsCallback
 }
 
 /** Full component props: slot owner share + locale seat + inject face. */
@@ -74,6 +76,8 @@ export function AishellHeroChip(props: AishellHeroChipProps): ReactNode {
   const status = props.useCredentials(snapshot => snapshot)
   const { mode, busy, toggle } = usePermissionMode()
   const t = props.t
+  // Bound in apply: lands the modal on the AI Shell section, gear-click fallback.
+  const openSettings = props.openSettings
   const configured = Boolean(status.accessKeyIdHint)
 
   // Placement against the official hero row. The slot seat this chip owns
@@ -225,8 +229,8 @@ export function AishellHeroChip(props: AishellHeroChipProps): ReactNode {
         flex: 'none',
       }}
     >
-      {/* Mark + account name — click opens Settings, same affordance as the
-          composer chip. */}
+      {/* Mark + account name — click opens Settings on the AI Shell section,
+          same affordance as the composer chip. */}
       <button
         type="button"
         className={CHIP_CLASS}
