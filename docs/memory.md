@@ -965,8 +965,8 @@ const t = ctx.locale.bind('aishell')
 ```ts
 // packages/aishell-credentials/src/client/locales.ts
 export const NS = 'aishell' as const
-export const zh = { 'account.unconfigured': '未配置华为云 IAM 凭据' } as const
-export const en = { 'account.unconfigured': 'No Huawei Cloud IAM credentials' } as const
+export const zh = { 'account.unconfigured': '未配置凭据' } as const
+export const en = { 'account.unconfigured': 'No credentials' } as const
 export type AishellLocaleKey = keyof typeof zh
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
