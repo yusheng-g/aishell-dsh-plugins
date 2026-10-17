@@ -138,9 +138,6 @@ function bridgeHeroHover(): void {
 
 bridgeHeroHover()
 
-/** Package version baked in at build time by shared/tsdown.client.ts. */
-declare const __AISHELL_DSH_VERSION__: string
-
 /**
  * Render the AI Shell mark with the presentation requested by its host surface.
  * Used in both the expanded sidebar brand row and the collapsed rail.
@@ -157,15 +154,12 @@ export function AishellBrandMark({ size }: SidebarBrandMarkOwnerProps) {
 }
 
 /**
- * Render the AI Shell name with a version badge in the top-right corner,
- * matching DSH's native `.buildVersion` badge style.
+ * Render the AI Shell name in the sidebar brand row. The product name itself
+ * is drawn by the CSS module's `.name::before` (content: 'AI Shell'), so the
+ * markup is a single empty span.
  */
 export function AishellBrandName() {
-  return (
-    <span className={styles.name} role="img" aria-label="AI Shell">
-      <span className={styles.version}>{__AISHELL_DSH_VERSION__ || 'dev'}</span>
-    </span>
-  )
+  return <span className={styles.name} role="img" aria-label="AI Shell" />
 }
 
 /**
