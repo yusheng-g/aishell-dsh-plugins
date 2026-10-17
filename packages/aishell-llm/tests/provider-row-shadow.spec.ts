@@ -30,7 +30,11 @@ import {
   ROW_DOT_CSS,
 } from '../src/client/provider-row-shadow.ts'
 import { PROVIDER_DISPLAY_NAME } from '../src/provider-name.ts'
+import { zh } from '../src/client/locales.ts'
 import { makeStubDocument, installStubGlobals, record, StubMutationObserver } from './stub-dom.ts'
+
+/** The dot's hover copy, as the installer would derive it from `t`. */
+const TITLES = { ok: zh['provider.ready'], warn: zh['provider.warn'] }
 
 /** Build one provider row shaped like ModelsSection renders it. */
 function makeRow(document: Document, displayName: string): HTMLLIElement {
@@ -63,11 +67,11 @@ describe('installProviderRowShadow', () => {
     try {
       const document = makeStubDocument()
       makeRow(document, PROVIDER_DISPLAY_NAME)
-      installProviderRowShadow(document, true)
+      installProviderRowShadow(document, true, TITLES)
       const identity = document.body.querySelector('[class*="rowIdentity"]')!
       const dot = identity.querySelector(`[${ROW_DOT_MARKER}]`)!
       expect(dot.getAttribute(ROW_DOT_MARKER)).toBe('ok')
-      expect(dot.getAttribute('title')).toBe('已就绪')
+      expect(dot.getAttribute('title')).toBe(TITLES.ok)
       expect(identity.querySelector('[class*="rowName"]')!.textContent).toBe(PROVIDER_DISPLAY_NAME)
       const edit = document.body.querySelector('button')!
       expect(edit.hasAttribute(ROW_EDIT_HIDDEN)).toBe(true)
@@ -79,10 +83,13 @@ describe('installProviderRowShadow', () => {
     try {
       const document = makeStubDocument()
       makeRow(document, PROVIDER_DISPLAY_NAME)
-      installProviderRowShadow(document, false)
+      installProviderRowShadow(document, false, TITLES)
       const dot = document.body.querySelector(`[${ROW_DOT_MARKER}]`)!
       expect(dot.getAttribute(ROW_DOT_MARKER)).toBe('warn')
-      expect(dot.getAttribute('title')).toBe('未就绪 — 凭据未配置（在 设置 → AI Shell 中保存 AK/SK）')
+      // The warn copy points at the chip, not at a settings page (there is
+      // none) — the actionable half has to name a real affordance.
+      expect(dot.getAttribute('title')).toBe(TITLES.warn)
+      expect(dot.getAttribute('aria-label')).toBe(TITLES.warn)
     } finally { uninstall() }
   })
 
@@ -91,7 +98,7 @@ describe('installProviderRowShadow', () => {
     try {
       const document = makeStubDocument()
       makeRow(document, PROVIDER_DISPLAY_NAME)
-      const dispose = installProviderRowShadow(document, true)
+      const dispose = installProviderRowShadow(document, true, TITLES)
       const style = document.head.querySelector(`[${ROW_DOT_MARKER}-css]`)!
       expect(style.textContent).toBe(ROW_DOT_CSS)
       dispose()
@@ -104,7 +111,7 @@ describe('installProviderRowShadow', () => {
     try {
       const document = makeStubDocument()
       makeRow(document, 'Other Provider')
-      installProviderRowShadow(document, true)
+      installProviderRowShadow(document, true, TITLES)
       expect(document.body.querySelector(`[${ROW_DOT_MARKER}]`)).toBeNull()
       const edit = document.body.querySelector('button')!
       expect(edit.hasAttribute(ROW_EDIT_HIDDEN)).toBe(false)
@@ -116,7 +123,7 @@ describe('installProviderRowShadow', () => {
     try {
       const document = makeStubDocument()
       const row = makeRow(document, PROVIDER_DISPLAY_NAME)
-      installProviderRowShadow(document, true)
+      installProviderRowShadow(document, true, TITLES)
       // React re-renders the header's actions span with a fresh button; the
       // old marked one leaves the DOM carrying nothing, the new one arrives
       // unmarked. The observer must re-run the row's shadow.
@@ -136,7 +143,7 @@ describe('installProviderRowShadow', () => {
     const uninstall = installStubGlobals()
     try {
       const document = makeStubDocument()
-      installProviderRowShadow(document, true)
+      installProviderRowShadow(document, true, TITLES)
       const row = makeRow(document, PROVIDER_DISPLAY_NAME)
       StubMutationObserver.lastInstance?.notify([
         record({ type: 'childList', target: document.body as unknown as Node, addedNodes: [row as unknown as Node] }),
@@ -151,8 +158,8 @@ describe('installProviderRowShadow', () => {
     try {
       const document = makeStubDocument()
       makeRow(document, PROVIDER_DISPLAY_NAME)
-      installProviderRowShadow(document, true)
-      installProviderRowShadow(document, false)
+      installProviderRowShadow(document, true, TITLES)
+      installProviderRowShadow(document, false, TITLES)
       const identity = document.body.querySelector('[class*="rowIdentity"]')!
       const dots = identity.querySelectorAll(`[${ROW_DOT_MARKER}]`)
       expect(dots).toHaveLength(1)
@@ -165,7 +172,7 @@ describe('installProviderRowShadow', () => {
     try {
       const document = makeStubDocument()
       makeRow(document, PROVIDER_DISPLAY_NAME)
-      const dispose = installProviderRowShadow(document, true)
+      const dispose = installProviderRowShadow(document, true, TITLES)
       dispose()
       expect(document.body.querySelector(`[${ROW_DOT_MARKER}]`)).toBeNull()
       const edit = document.body.querySelector('button')!
@@ -174,7 +181,7 @@ describe('installProviderRowShadow', () => {
   })
 
   it('returns a no-op disposer when the target has no DOM surface', () => {
-    const dispose = installProviderRowShadow({} as Document, true)
+    const dispose = installProviderRowShadow({} as Document, true, TITLES)
     expect(() => { dispose() }).not.toThrow()
   })
 })

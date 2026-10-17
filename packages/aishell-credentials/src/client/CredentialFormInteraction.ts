@@ -4,7 +4,8 @@
  * `conversation.composer` is a `chain` slot whose `select` receives the
  * session's `pendingInteraction`, so a component can only take the composer
  * over by publishing one. This is that object: it marks the form as the
- * session's live interaction.
+ * session's live interaction, whether the form is up because a Host request
+ * is waiting or because a chip opened it directly.
  *
  * Modelled on `dsh-client-ui-approval`'s `PendingApproval`: a request that
  * outlives a render needs an identity the framework can key on (`key`), and a
@@ -36,7 +37,7 @@ let nextKey = 0
  * An interface plus a factory rather than a class: the browser half is
  * compiled by oxc, and class syntax in that half has already tripped a
  * compiler panic once (see `credential-form-visibility.ts`). A plain object
- * carries the same two fields.
+ * carries the same three fields.
  */
 export interface CredentialFormInteraction {
   /** Domain discriminator, for consumers that switch on interaction kind. */
@@ -49,19 +50,28 @@ export interface CredentialFormInteraction {
    * string; branded by a cast (see the import note).
    */
   readonly sessionId: SessionId
+  /**
+   * Whether a chip opened this form rather than a Host request. Only the
+   * component reads it: the title and the cancel semantics follow the door
+   * the form came in by, and the visibility state machine keeps it current
+   * (a Host request taking over the form clears it).
+   */
+  readonly manual: boolean
 }
 
 /**
  * Build an interaction for one session.
  *
  * @param sessionId - the conversation the form belongs to.
+ * @param manual - true when a chip opened the form (no request behind it).
  */
-export function credentialFormInteraction(sessionId: string): CredentialFormInteraction {
+export function credentialFormInteraction(sessionId: string, manual: boolean): CredentialFormInteraction {
   nextKey += 1
   return {
     kind: 'aishell-credential-form',
     key: `aishell-credential-form:${String(nextKey)}`,
     sessionId: sessionId as SessionId,
+    manual,
   }
 }
 

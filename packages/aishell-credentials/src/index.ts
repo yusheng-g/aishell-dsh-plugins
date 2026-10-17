@@ -138,7 +138,7 @@ const CLEAR_PATH = '/api/aishell/credentials/clear'
  *
  * Separate from `clear`: clearing removes stored credentials, while this ends a
  * request without touching the store — a person who already has credentials for
- * something else, or who would rather set them up in Settings, must be able to
+ * something else, or who would rather fill them in later, must be able to
  * say "not now" without wiping anything.
  */
 const DISMISS_PATH = '/api/aishell/credentials/dismiss'
@@ -465,6 +465,8 @@ export function apply(ctx: Context, config: Config): void {
       })
   }
 
-  // The browser half renders its own settings section; suppress the auto-generated page.
+  // The browser half renders the credential form; suppress the auto-generated
+  // settings page (the namespace must still exist for the status fields the
+  // form and the chips read).
   ctx.effect(() => ctx.settings.configure({ auto: false }, ctx.fiber))
 }

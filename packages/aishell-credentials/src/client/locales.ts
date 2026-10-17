@@ -20,24 +20,31 @@ export const zh = {
   'mode.switchToReadonly': '切换为只读模式',
   'mode.switchToReadwrite': '切换为读写模式',
 
-  // Settings section — headings and prose.
-  'section.settings.summary': '华为云 AI Shell 设置。',
-  'section.credentials.title': '凭据',
+  // Credential form — hint and field copy shared by both entry paths.
   'section.credentials.hint.prefix': '需要进行华为云 IAM 认证，建议从',
   'section.credentials.hint.link': 'API Explorer',
   'section.credentials.hint.suffix': '获取临时凭据，避免使用永久凭据。',
-  'section.credentials.saved': '校验通过，已存入 keyring。',
-  'section.credentials.save': '保存',
   'section.credentials.saving': '保存中…',
-  'section.credentials.clear': '清除',
 
   // Credential form — shown when the MCP server asks for credentials and none
-  // are stored. Same fields and same guidance as the settings section; only the
-  // title differs, because the context does (a tool call is blocked on this).
+  // are stored, and when a chip opens it directly (the form is the only
+  // credential surface). Same fields either way; only the title differs,
+  // because the context does (a tool call is blocked on one, not the other).
   'form.title': '需要华为云凭据',
+  'form.title.manual': '配置华为云凭据',
   'form.submit': '提交',
   'form.dismiss': '取消',
   'form.failed': '保存凭据失败',
+  // Clear button + its failure copy — the button only shows when credentials
+  // exist, so the strings never render in an empty state.
+  'form.clear': '清除',
+  'form.clearing': '清除中…',
+  'form.clear.failed': '清除凭据失败',
+  // Transport failures surfaced by the save/clear routes. Displayed verbatim
+  // in the form's error row, so they are user copy like everything else here.
+  'error.unreachable': '无法连接宿主凭据服务：',
+  'error.clear.serverFailed': '本机凭据已清除，但服务端凭据未清除（HTTP {status}）',
+  'error.clear.serverUnreachable': '本机凭据已清除，但无法连接 MCP 服务器清除服务端凭据：',
 
   // Field labels: the credential terms stay in English (AK/SK/Token are the
   // vocabulary users see in the Huawei Cloud console); only the parenthetical
@@ -67,22 +74,24 @@ export const en = {
   'mode.switchToReadonly': 'Switch to read-only mode',
   'mode.switchToReadwrite': 'Switch to read-write mode',
 
-  // Settings section — headings and prose.
-  'section.settings.summary': 'Huawei Cloud AI Shell settings.',
-  'section.credentials.title': 'Credentials',
+  // Credential form — hint and field copy shared by both entry paths.
   'section.credentials.hint.prefix': 'Authenticate against Huawei Cloud IAM. Obtain temporary credentials from',
   'section.credentials.hint.link': 'API Explorer',
   'section.credentials.hint.suffix': 'and avoid permanent ones.',
-  'section.credentials.saved': 'Verified and saved to keyring.',
-  'section.credentials.save': 'Save',
   'section.credentials.saving': 'Saving…',
-  'section.credentials.clear': 'Clear',
 
   // Credential form — see the Chinese dictionary.
   'form.title': 'Huawei Cloud credentials required',
+  'form.title.manual': 'Configure Huawei Cloud credentials',
   'form.submit': 'Submit',
   'form.dismiss': 'Cancel',
   'form.failed': 'Could not save credentials',
+  'form.clear': 'Clear',
+  'form.clearing': 'Clearing…',
+  'form.clear.failed': 'Could not clear credentials',
+  'error.unreachable': 'Could not reach the host credential service: ',
+  'error.clear.serverFailed': 'Local credentials were cleared, but the server copy was not (HTTP {status})',
+  'error.clear.serverUnreachable': 'Local credentials were cleared, but the MCP server could not be reached to clear the server copy: ',
 
   // Field labels.
   'section.field.accessKey': 'Access Key',

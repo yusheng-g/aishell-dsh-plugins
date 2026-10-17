@@ -1,13 +1,16 @@
 /**
  * Account hint chip rendered under the composer — shows the account name the
  * Host's IAM verification wrote, so the user can see at a glance which account
- * their chat is signed as, without opening Settings.
+ * their chat is signed as.
  *
  * Reads the non-secret `accessKeyIdHint` through the shared `credentials`
  * hooks compartment (a snapshot store the browser half derives from the Host
  * entry's config snapshot) — the full AK never reaches the browser. When no
  * credentials are stored, a muted "未配置凭据" prompt takes the
  * chip's place so the user knows to set up credentials before chatting.
+ *
+ * Clicking either posture opens the credential form in this conversation —
+ * the same surface a blocked MCP call brings up.
  *
  * Layout note: the host renders this entry and ContextMeter (the "N turns /
  * N steps" readout) as siblings inside one block-flow dock container. We
@@ -25,13 +28,15 @@ import type { InjectFace, PropsRuntime, PropsLocale, TranslateNS } from '@deepse
 import type {} from './locales.ts'
 import { usePermissionMode } from './permission-mode.ts'
 import { CHIP_CLASS, HUAWEI_LOGO_PATH, HUAWEI_RED, ensureChipStyles } from './huawei-mark.ts'
-import type { OpenSettingsCallback } from './open-settings.ts'
 import type { CredentialStatus } from './credential-status.ts'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 
 // Inject the shared hover/focus rule once at module load. Both chips call
 // this; the id guard inside makes the second call a no-op.
 ensureChipStyles()
+
+/** The chip-facing open callback shape (ctx already bound in apply). */
+export type OpenCredentialFormCallback = () => void
 
 /** Injected handle bound in apply(). */
 export interface AishellAccountHintInjected {
@@ -40,8 +45,8 @@ export interface AishellAccountHintInjected {
     credentials: SnapshotStore<CredentialStatus>
   }
   t: TranslateNS<'aishell'>
-  /** Opens Settings landed on the AI Shell section (falls back to the gear click). */
-  openSettings: OpenSettingsCallback
+  /** Opens the credential form in this conversation (no-op if already up). */
+  openCredentialForm: OpenCredentialFormCallback
 }
 
 /** Full component props: dock owner share + locale seat + inject face. */
@@ -53,7 +58,7 @@ export type AishellAccountHintProps =
 /**
  * Render the current account hint, or a setup prompt when credentials are
  * absent. The hooks-compartment subscription keeps the chip live: saving
- * credentials in Settings publishes a new snapshot through the shared store,
+ * credentials in the form publishes a new snapshot through the shared store,
  * and the chip updates in place without a remount — the prompt disappears
  * the moment a hint lands.
  *
@@ -67,8 +72,8 @@ export function AishellAccountHint(props: AishellAccountHintProps): ReactNode {
   const hint = status.accessKeyIdHint
   const configured = Boolean(hint)
   const t = props.t
-  // Bound in apply: lands the modal on the AI Shell section, gear-click fallback.
-  const openSettings = props.openSettings
+  // Bound in apply: opens the credential form in this conversation.
+  const openCredentialForm = props.openCredentialForm
   // Shared with the hero chip so the two surfaces cannot drift apart.
   const { mode, busy, toggle } = usePermissionMode()
 
@@ -116,12 +121,12 @@ export function AishellAccountHint(props: AishellAccountHintProps): ReactNode {
 
   return (
     <div ref={ref} style={{ display: 'inline-flex', alignItems: 'center', gap: 0, marginLeft: 'auto', flex: 'none' }}>
-      {/* Mark + account name — click opens Settings on the AI Shell section */}
+      {/* Mark + account name — click opens the credential form */}
       <button
         type="button"
         className={CHIP_CLASS}
         aria-label={configured ? hint : t('account.unconfigured')}
-        onClick={openSettings}
+        onClick={openCredentialForm}
         style={{
           ...pillStyle,
           color: configured
