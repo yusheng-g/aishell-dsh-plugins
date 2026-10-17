@@ -27,8 +27,9 @@
  * Both chips report the same two facts — which account the session is signed
  * as, and whether mutations are allowed — and a person should not have to
  * learn two shapes. They carry the same mark, the same colour pair, and the
- * same two affordances (open Settings, toggle the mode); they differ only in
- * the width each surface affords, which is why this chip clamps the
+ * same two affordances (open the credential form, toggle the mode); they
+ * differ only in the
+ * width each surface affords, which is why this chip clamps the
  * account name with `maxWidth` instead of letting it run to the row's edge.
  *
  * @module @huaweidevtools/aishell-dsh-client-credentials/client/AishellHeroChip
@@ -45,7 +46,7 @@ import type { CredentialStatus } from './credential-status.ts'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { usePermissionMode } from './permission-mode.ts'
 import { CHIP_CLASS, HUAWEI_LOGO_PATH, HUAWEI_RED, ensureChipStyles } from './huawei-mark.ts'
-import type { OpenSettingsCallback } from './open-settings.ts'
+import type { OpenCredentialFormCallback } from './AishellAccountHint.tsx'
 
 // Inject the shared hover/focus rule once at module load. Both chips call
 // this; the id guard inside makes the second call a no-op.
@@ -57,8 +58,8 @@ export interface AishellHeroChipInjected {
     /** Credential presence + account hint, rebound by the renderer as useCredentials. */
     credentials: SnapshotStore<CredentialStatus>
   }
-  /** Opens Settings landed on the AI Shell section (falls back to the gear click). */
-  openSettings: OpenSettingsCallback
+  /** Opens the credential form in this conversation (no-op if already up). */
+  openCredentialForm: OpenCredentialFormCallback
 }
 
 /** Full component props: slot owner share + locale seat + inject face. */
@@ -76,8 +77,8 @@ export function AishellHeroChip(props: AishellHeroChipProps): ReactNode {
   const status = props.useCredentials(snapshot => snapshot)
   const { mode, busy, toggle } = usePermissionMode()
   const t = props.t
-  // Bound in apply: lands the modal on the AI Shell section, gear-click fallback.
-  const openSettings = props.openSettings
+  // Bound in apply: opens the credential form in this conversation.
+  const openCredentialForm = props.openCredentialForm
   const configured = Boolean(status.accessKeyIdHint)
 
   // Placement against the official hero row. The slot seat this chip owns
@@ -229,13 +230,13 @@ export function AishellHeroChip(props: AishellHeroChipProps): ReactNode {
         flex: 'none',
       }}
     >
-      {/* Mark + account name — click opens Settings on the AI Shell section,
-          same affordance as the composer chip. */}
+      {/* Mark + account name — click opens the credential form, same
+          affordance as the composer chip. */}
       <button
         type="button"
         className={CHIP_CLASS}
         aria-label={configured ? status.accessKeyIdHint : t('account.unconfigured')}
-        onClick={openSettings}
+        onClick={openCredentialForm}
         style={{
           ...pillStyle,
           color: configured ? 'var(--dsw-alias-label-tertiary)' : 'var(--dsw-alias-state-warn-label)',

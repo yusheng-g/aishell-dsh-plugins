@@ -81,9 +81,13 @@ describe('withCredentialFulfilment — store empty', () => {
     const text = (firstBlock as { text: string }).text
 
     // The model acts on this text, so it has to say what to do — not merely
-    // that something went wrong.
+    // that something went wrong. The remedy names the button (the real
+    // affordance — a real <button> carrying the Huawei mark, not an icon the
+    // user would have to guess), and the copy is bilingual so the model can
+    // relay either language to the user.
     expect(text).toContain('凭据未配置')
-    expect(text).toContain('AI Shell')
+    expect(text).toContain('凭据按钮')
+    expect(text).toContain('credentials button')
   })
 
   it('does not retry the server once it knows it has nothing to answer with', async () => {

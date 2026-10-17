@@ -1,5 +1,5 @@
 /**
- * Credential vocabulary shared by the two forms that collect a credential.
+ * Credential vocabulary shared by the surfaces that collect a credential.
  *
  * This module holds the parts of the credential UI that are not one component's
  * presentation: the presence descriptor the Host reports, the verdict its route
@@ -9,11 +9,10 @@
  *
  * Four modules need these, and every one of them used to reach into
  * `AishellCredentialsSection.tsx` for them — two chips and the composer form
- * importing from a component they do not render. That file is one surface's
- * presentation; a shared contract living there makes the dependency arrow point
- * the wrong way, and it means editing a component's imports to move a constant
- * neither component owns. Same reasoning as `huawei-mark.ts` and `open-settings.ts`:
- * the second consumer is when the shared part earns its own module.
+ * importing from a component they do not render. That file is gone now (the
+ * form replaced it), and the shared contract stays here: a module neither the
+ * form nor the chips owns. Same reasoning as `huawei-mark.ts`: the second
+ * consumer is when the shared part earns its own module.
  *
  * The paragraph that follows each is the contract the Host half implements; it
  * is stated here because this file is now where both sides read it.

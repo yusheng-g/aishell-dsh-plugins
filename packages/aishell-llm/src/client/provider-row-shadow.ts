@@ -24,8 +24,8 @@
  *
  *   1. a status dot after the name — the host credential dot's own 8px
  *      geometry and success/warn colors, green when AK/SK are stored, warn
- *      when they are not, with the readiness copy as its title (the row
- *      keeps saying what the old card said, just in one word of hover);
+ *      when they are not, with the readiness copy (installer-supplied, so it
+ *      follows the active locale) as its title;
  *   2. the row's Edit button is hidden — the row is read-only, and the only
  *      control the header keeps is whatever the host itself decides (Remove,
  *      for user-added rows; this family's row is not removable). The hide is
@@ -83,13 +83,17 @@ export const ROW_DOT_CSS = [
   '}',
 ].join('\n')
 
-/** Title copy for the dot, by readiness. The warn state keeps the
- * actionable half — where to save AK/SK — because that is the one thing a
- * fresh user cannot guess; the ready state needs nothing beyond itself. */
-const DOT_TITLE = {
-  ok: '已就绪',
-  warn: '未就绪 — 凭据未配置（在 设置 → AI Shell 中保存 AK/SK）',
-} as const
+/** Title copy for the dot, by readiness — supplied by the installer so it
+ * follows the active locale (this module is a DOM patch with no locale seat
+ * of its own). The warn state keeps the actionable half — where to enter
+ * AK/SK — because that is the one thing a fresh user cannot guess; the ready
+ * state needs nothing beyond itself. */
+export interface ProviderRowTitles {
+  /** Hover copy when AK/SK are stored. */
+  readonly ok: string
+  /** Hover copy when they are not. */
+  readonly warn: string
+}
 
 /** Every Edit button an aishell row renders (there is ordinarily one; a
  * re-render that leaves a second copy gets both, so none stays visible). */
@@ -140,7 +144,7 @@ function isProviderRow(node: Node): node is Element {
  * `target` is the owning document, passed in because the stub DOM the specs
  * run on keeps no `ownerDocument` link.
  */
-function shadowRow(row: Element, ready: boolean, target: Document): void {
+function shadowRow(row: Element, ready: boolean, titles: ProviderRowTitles, target: Document): void {
   const identity = row.querySelector('[class*="rowIdentity"]')
   if (identity === null) return
 
@@ -148,8 +152,8 @@ function shadowRow(row: Element, ready: boolean, target: Document): void {
   const existing = identity.querySelector(`[${ROW_DOT_MARKER}]`)
   const dot = existing ?? target.createElement('span')
   dot.setAttribute(ROW_DOT_MARKER, state)
-  dot.setAttribute('title', DOT_TITLE[state])
-  dot.setAttribute('aria-label', DOT_TITLE[state])
+  dot.setAttribute('title', titles[state])
+  dot.setAttribute('aria-label', titles[state])
   if (existing === null) {
     dot.setAttribute('role', 'img')
     identity.appendChild(dot)
@@ -171,14 +175,17 @@ function unshadowRow(row: Element): void {
  *
  * `ready` is the credential fact as the browser half derives it from the
  * settings namespace `aishell-credentials` owns (see `client/index.ts`);
- * the install does not read the store itself, so a later credential save is
- * a reinstall with the new fact, not a re-derivation buried in here. Sweeps
- * the page once, then observes the body so re-rendered rows are covered too.
- * Returns the disposer that stops the observer and restores every row.
+ * `titles` is the dot's hover copy in the active locale (the installer
+ * translates; this module holds only the DOM work). Neither is read from any
+ * store here, so a later credential save or locale switch is a reinstall with
+ * the new values, not a re-derivation buried in here. Sweeps the page once,
+ * then observes the body so re-rendered rows are covered too. Returns the
+ * disposer that stops the observer and restores every row.
  */
 export function installProviderRowShadow(
   target: Document,
   ready: boolean,
+  titles: ProviderRowTitles,
 ): ProviderRowShadowDisposer {
   if (typeof target.querySelector !== 'function' || typeof MutationObserver !== 'function') {
     return () => {}
@@ -186,9 +193,9 @@ export function installProviderRowShadow(
 
   /** Run the shadow over every provider row at or below `root`. */
   const sweep = (root: ParentNode): void => {
-    if (isElement(root) && isProviderRow(root)) shadowRow(root, ready, target)
+    if (isElement(root) && isProviderRow(root)) shadowRow(root, ready, titles, target)
     for (const row of root.querySelectorAll('[class*="rowCard"], [class*="setupCard"]')) {
-      if (isProviderRow(row)) shadowRow(row, ready, target)
+      if (isProviderRow(row)) shadowRow(row, ready, titles, target)
     }
   }
   // A node re-rendered INSIDE a row (the header's buttons, for instance) is
@@ -197,7 +204,7 @@ export function installProviderRowShadow(
   // shadow itself is idempotent, and a node outside any row walks to the
   // body and sweeps nothing.
   const sweepIfRow = (node: Node): void => {
-    if (isProviderRow(node)) { shadowRow(node, ready, target); return }
+    if (isProviderRow(node)) { shadowRow(node, ready, titles, target); return }
     for (let parent = node.parentElement; parent !== null; parent = parent.parentElement) {
       sweep(parent)
     }

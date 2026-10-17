@@ -38,8 +38,9 @@ import type { HostCredentials } from './client.ts'
 /**
  * What the credential form collects.
  *
- * Deliberately without a region: the form is the same one Settings shows, and
- * that form stores no region — the region belongs to this package's config
+ * Deliberately without a region: the form is the one the credentials buttons
+ * open, and that form stores no region — the region belongs to this package's
+ * config
  * (`REGION_ENV`, `defaultRegion`), not to the credential store. The prompt adds
  * it on the way back to the tool call. See {@link createCredentialPrompter}.
  */

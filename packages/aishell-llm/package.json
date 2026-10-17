@@ -51,7 +51,9 @@
     "@deepseek-ai/cordis-plugin-loader": "^1.0.5",
     "@deepseek-ai/dsh-attachment": "0.2.0-rc.1",
     "@deepseek-ai/dsh-brand": ">=0.2.0-0 <0.3.0-0",
+    "@deepseek-ai/dsh-client-locale": ">=0.2.0-0 <0.3.0-0",
     "@deepseek-ai/dsh-client-ui-settings": "0.2.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-slots": ">=0.2.0-0 <0.3.0-0",
     "@deepseek-ai/dsh-fs": "0.2.0-rc.1",
     "@deepseek-ai/dsh-llm": ">=0.2.0-0 <0.3.0-0",
     "@deepseek-ai/schemastery": "3.18.4"
@@ -59,7 +61,8 @@
   "dsh": {
     "client": {
       "inject": [
-        "@deepseek-ai/dsh-client-ui-settings"
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-locale"
       ],
       "platform": "web"
     },
