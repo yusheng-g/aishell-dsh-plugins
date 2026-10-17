@@ -6,7 +6,7 @@
  * Reads the non-secret `accessKeyIdHint` through the shared `credentials`
  * hooks compartment (a snapshot store the browser half derives from the Host
  * entry's config snapshot) — the full AK never reaches the browser. When no
- * credentials are stored, a muted "未配置华为云 IAM 凭据" prompt takes the
+ * credentials are stored, a muted "未配置凭据" prompt takes the
  * chip's place so the user knows to set up credentials before chatting.
  *
  * Layout note: the host renders this entry and ContextMeter (the "N turns /

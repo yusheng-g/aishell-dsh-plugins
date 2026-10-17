@@ -10,7 +10,7 @@ export const NS = 'aishell' as const
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
   // Composer chip.
-  'account.unconfigured': '未配置华为云 IAM 凭据',
+  'account.unconfigured': '未配置凭据',
   'mode.readonly': '只读',
   'mode.readwrite': '读写',
   'mode.unavailable': '权限模式不可用',
@@ -57,7 +57,7 @@ export const zh = {
 /** English dictionary. */
 export const en = {
   // Composer chip.
-  'account.unconfigured': 'No Huawei Cloud IAM credentials',
+  'account.unconfigured': 'No credentials',
   'mode.readonly': 'Read-only',
   'mode.readwrite': 'Read-write',
   'mode.unavailable': 'Mode unavailable',
