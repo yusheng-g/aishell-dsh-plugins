@@ -25,7 +25,7 @@ import type { InjectFace, PropsRuntime, PropsLocale, TranslateNS } from '@deepse
 import type {} from './locales.ts'
 import { usePermissionMode } from './permission-mode.ts'
 import { CHIP_CLASS, HUAWEI_LOGO_PATH, HUAWEI_RED, ensureChipStyles } from './huawei-mark.ts'
-import { openSettings } from './open-settings.ts'
+import type { OpenSettingsCallback } from './open-settings.ts'
 import type { CredentialStatus } from './credential-status.ts'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 
@@ -40,6 +40,8 @@ export interface AishellAccountHintInjected {
     credentials: SnapshotStore<CredentialStatus>
   }
   t: TranslateNS<'aishell'>
+  /** Opens Settings landed on the AI Shell section (falls back to the gear click). */
+  openSettings: OpenSettingsCallback
 }
 
 /** Full component props: dock owner share + locale seat + inject face. */
@@ -65,6 +67,8 @@ export function AishellAccountHint(props: AishellAccountHintProps): ReactNode {
   const hint = status.accessKeyIdHint
   const configured = Boolean(hint)
   const t = props.t
+  // Bound in apply: lands the modal on the AI Shell section, gear-click fallback.
+  const openSettings = props.openSettings
   // Shared with the hero chip so the two surfaces cannot drift apart.
   const { mode, busy, toggle } = usePermissionMode()
 
@@ -112,7 +116,7 @@ export function AishellAccountHint(props: AishellAccountHintProps): ReactNode {
 
   return (
     <div ref={ref} style={{ display: 'inline-flex', alignItems: 'center', gap: 0, marginLeft: 'auto', flex: 'none' }}>
-      {/* Mark + account name — click opens Settings */}
+      {/* Mark + account name — click opens Settings on the AI Shell section */}
       <button
         type="button"
         className={CHIP_CLASS}

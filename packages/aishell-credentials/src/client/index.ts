@@ -28,6 +28,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 // Type-only: pulls the ctx.uiSession merge (the pending-interaction registry the
 // composer chain selects from) and its SessionPendingInteractionMap.
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+// Type-only: pulls the sidebar's SlotMap merge ('sidebar.settings' — the key
+// whose registered store the chips' Settings entry point resolves).
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import { AishellCredentialsSection } from './AishellCredentialsSection.tsx'
 import type { AishellCredentialsInjected } from './AishellCredentialsSection.tsx'
 import type { CredentialStatus, SaveVerdict } from './credential-status.ts'
@@ -36,6 +39,7 @@ import { AishellHeroChip, type AishellHeroChipInjected } from './AishellHeroChip
 import { CredentialRequestForm, type CredentialRequestFormInjected } from './CredentialRequestForm.tsx'
 import { DISMISS_ROUTE, isCredentialForm } from './CredentialFormInteraction.ts'
 import { createCredentialFormVisibility } from './credential-form-visibility.ts'
+import { openAishellSettings } from './open-settings.ts'
 import { NS, zh, en } from './locales.ts'
 
 /** Non-secret status fields of the Host entry this page reads. */
@@ -221,7 +225,13 @@ export function apply(ctx: ClientContext): void {
       id: 'aishell-account',
       order: 30,
       locale: NS,
-      inject: (): AishellAccountHintInjected => ({ hooks: { credentials: status }, t }),
+      inject: (): AishellAccountHintInjected => ({
+        hooks: { credentials: status },
+        t,
+        // Click lands the modal on OUR section (lazy resolution inside; the
+        // gear-click fallback covers a shell that exposes no store seat).
+        openSettings: () => { openAishellSettings(ctx) },
+      }),
     }, AishellAccountHint)), 'aishell-credentials: account hint chip')
 
   // New-Session counterpart. The composer dock above does not render until a
@@ -246,7 +256,12 @@ export function apply(ctx: ClientContext): void {
       id: 'aishell-hero',
       order: 10,
       locale: NS,
-      inject: (): AishellHeroChipInjected => ({ hooks: { credentials: status } }),
+      inject: (): AishellHeroChipInjected => ({
+        hooks: { credentials: status },
+        // Same landing as the composer chip: our section when the shell store
+        // is reachable, the gear click otherwise.
+        openSettings: () => { openAishellSettings(ctx) },
+      }),
     }, AishellHeroChip)
     return dispose
   }), 'aishell-credentials: hero account chip')
