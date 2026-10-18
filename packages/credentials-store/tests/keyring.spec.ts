@@ -353,6 +353,63 @@ describe('KeyringBackend — config', () => {
   })
 })
 
+describe('KeyringBackend — the Linux store pin', () => {
+  afterEach(() => {
+    __setKeyringModule({ Entry: MockEntry })
+  })
+
+  it('pins every entry to the Secret Service store', () => {
+    // The whole point of the pin: `@napi-rs/keyring` silently falls back to the
+    // kernel keyutils keyring when no Secret Service answers, and that store is
+    // in-memory only — it does not survive a reboot. Requiring the store is what
+    // turns "no Secret Service" into a constructor throw, which is what lets
+    // createCredentialsStore fall through to the durable fingerprint file.
+    // Asserted on every call, not just the probe: one unpinned Entry would
+    // reopen the silent-fallback path for that operation.
+    const seen: Array<unknown> = []
+    class RecordingEntry {
+      constructor(service: string, account: string, options?: unknown) {
+        seen.push(options)
+        void service
+        void account
+      }
+      getPassword = (): string | null => null
+      setPassword = (): void => {}
+      deletePassword = (): void => {}
+    }
+    __setKeyringModule({ Entry: RecordingEntry as never })
+
+    const ks = new KeyringBackend()
+    ks.set('AK', 'v')
+    ks.get('AK')
+    ks.has('AK')
+    ks.delete('AK')
+
+    expect(seen.length).toBe(5) // probe + set + get + has + delete
+    for (const options of seen) {
+      expect(options).toEqual({ linux: { store: 'secret-service' } })
+    }
+  })
+
+  it('falls through to the fingerprint backend when the pinned store is unavailable', () => {
+    // What an absent Secret Service looks like once the store is required: the
+    // constructor throws rather than quietly landing in the reboot-volatile
+    // kernel keyring.
+    __setKeyringModule({
+      Entry: class {
+        constructor() {
+          throw new Error('Platform failure: DBus error: Failed to connect to socket')
+        }
+
+        getPassword = (): string | null => null
+        setPassword = (): void => {}
+        deletePassword = (): void => {}
+      },
+    })
+    expect(createCredentialsStore()).toBeInstanceOf(FingerprintBackend)
+  })
+})
+
 describe('MemoryBackend — get/set/delete/has', () => {
   it('round-trips a value and clears on delete', () => {
     const m = new MemoryBackend()

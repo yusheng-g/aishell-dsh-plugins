@@ -8,11 +8,19 @@ This is a **tool library**, not a DSH plugin — no `dsh.client`, no `cordis.pat
 
 | Priority | Backend | Durable? | Requirement |
 |---|---|---|---|
-| 1 | `KeyringBackend` | Yes (cross-process, survives reboot) | OS keyring reachable (macOS Keychain / Linux libsecret / Windows Credential Manager) |
+| 1 | `KeyringBackend` | Yes (cross-process, survives reboot) | OS keyring reachable (macOS Keychain / Linux Secret Service / Windows Credential Manager) |
 | 2 | `FingerprintBackend` | Yes (same-machine, survives reboot) | `node-machine-id` can resolve a machine UUID |
 | 3 | `MemoryBackend` | No (process-scoped) | None — always available, last resort |
 
 When the OS keyring is unavailable (headless Linux without D-Bus, keychain locked, container), the factory falls back to the fingerprint backend — a machine-fingerprint-bound AES-256-GCM encrypted file at `~/.<service>/credentials.enc`. The encryption key is derived from the machine UUID via scrypt; the ciphertext is useless on a different machine. If the machine UUID is also unavailable, the factory falls back to the in-memory backend so a single DSH session still works.
+
+### Linux: the store is required, not preferred
+
+`@napi-rs/keyring` picks its own Linux store when none is named: the Secret Service first, then — silently — the **kernel keyutils keyring**. That fallback is wrong for credentials, as the binding's own README states: the kernel keyring is "completely in-memory and will not persist across reboots". A container or CI job would accept credentials, report them stored, and lose them at the next reboot.
+
+`KeyringBackend` therefore passes `{ linux: { store: 'secret-service' } }`, which makes an unavailable Secret Service **throw** from the construction probe instead of falling back — so the factory's next backend is the fingerprint encrypted file, which is durable. Without the pin the absent-service case does not throw; see the module comment in `src/backends/keyring.ts`.
+
+Note that this is the D-Bus Secret Service protocol (`org.freedesktop.secrets`), not `libsecret` — the binding does not link libsecret, and the platform binary is prebuilt, so no development headers are needed.
 
 ## Write failover
 
@@ -46,17 +54,18 @@ const store = createCredentialsStore({ service: 'my-app' })
 ## Security properties
 
 - **No plaintext files**: nothing on disk is readable with `cat`.
-- **OS-encrypted at rest**: Keychain (AES), libsecret (DPAPI/GNOME keyring), Credential Manager (DPAPI).
+- **OS-encrypted at rest**: Keychain, Secret Service (GNOME keyring / KWallet — the OS owns the encryption), Credential Manager.
 - **Machine-bound encryption (FingerprintBackend)**: AES-256-GCM with a scrypt-derived key from the machine UUID. The ciphertext is useless on a different machine; the key never touches disk.
 - **Per-operation read**: no cache; a credential removed from the keyring is immediately absent on the next `get`.
-- **Graceful degradation**: a missing keyring reads as empty, not as an error — the caller's auth flow fails the same way whether the credential is absent or the store is unreachable.
+- **A reachable store that lacks the credential reads as absent, not as an error** — `get` answers `undefined`, so the caller's auth flow fails the same way whether the credential was never stored or was cleared.
+- **An unreachable store is a construction failure, not a read failure.** With the Linux store required (above), no `KeyringBackend` is built at all when the Secret Service cannot be reached: the constructor throws and the factory moves to a durable backend. Once constructed, a store that later becomes unreachable has `get`/`has` answer `undefined`/`false` (reads degrade) while `set`/`delete` throw (writes cannot be silently lost).
 
 ## Platform support (KeyringBackend)
 
 | Platform | Backend | Requirement |
 |---|---|---|
 | macOS | Keychain | None (built in) |
-| Linux | libsecret | `gnome-keyring` or `kwallet` running, plus `libsecret-1-dev` at build time |
+| Linux | Secret Service over D-Bus | `gnome-keyring`, `kwalletd`, or KeePassXC running on the session bus (no libsecret, no build headers — the platform binary ships prebuilt) |
 | Windows | Credential Manager | None (built in) |
 
 ## License

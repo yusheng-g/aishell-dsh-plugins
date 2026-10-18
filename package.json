@@ -17,7 +17,7 @@
     "typecheck:tests": "tsc -b packages/*/tsconfig.test.json",
     "lint": "oxlint packages",
     "check:packages": "node scripts/check-packages.mjs",
-    "publish:beta": "pnpm -r publish --tag beta --publish-branch main",
+    "publish": "pnpm -r publish --publish-branch main",
     "bump:version": "node scripts/bump-version.mjs"
   },
   "devDependencies": {

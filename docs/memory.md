@@ -1292,8 +1292,13 @@ API 是**同步**的：`get` / `set` / `delete` / `has`。默认 service 名 `'a
 
 | secret service 状态 | 读探测 | 写入 |
 |---|---|---|
-| 无服务 / 无默认集合 / 别名指向坏文件 | null，约 5ms | ~5ms 抛 `no result found` |
+| **无会话总线**（`DBUS_SESSION_BUS_ADDRESS` 与 `XDG_RUNTIME_DIR` 均未设） | **构造期即抛**（约 0.2ms）→ 工厂退到 FingerprintBackend，不会构造出 KeyringBackend | —（到不了写入这一档） |
+| 有服务但无该条目 | null，约 15ms | 正常写入 |
 | default 别名指向**锁定**集合（真实桌面） | null | **弹系统解锁框，阻塞至用户响应**；取消后抛 `unlock prompt was dismissed` |
+
+（第一行是 `secret-service` 被强制之后的行为，见 `keyring.ts`；强制之前它会被
+原生库静默接住并落到 kernel keyring，那一档在 headless 下会给出一个重启即失的
+"成功"，是本仓修掉的问题。）
 
 所以 keyring 通过构造探测后会被包进 `FailoverStore`：首次 `set`/`delete`
 失败（锁定钥匙环对**两者**都抛错，且保存路由先 delete 后 set）即**粘性**降级
@@ -1343,8 +1348,12 @@ KDE 上全部不适用，别照抄。
 (a) 进程不在桌面会话的 PAM 会话里——ssh、TTY 上 startx、systemd user service、
 容器/WSL、**把服务装成开机自启服务**，都拿不到 PAM 建立的解锁连接；
 (b) PAM 跑了但解锁失败——钱包密码 ≠ 登录密码时静默失败，首次访问弹密码框，
-取消 → `unlock prompt was dismissed`；(c) `DISPLAY`/`XAUTHORITY` 有但
-`DBUS_SESSION_BUS_ADDRESS` 没设 → libsecret 连错总线 → `no result found`。
+取消 → `unlock prompt was dismissed`；(c) `DBUS_SESSION_BUS_ADDRESS` **和**
+`XDG_RUNTIME_DIR` 都没设 → 连不上会话总线。实测（2026-10-18）：只缺 `DBUS_SESSION_BUS_ADDRESS`
+不影响——库会经 `XDG_RUNTIME_DIR` 自动发现总线；两个都缺才失败，
+且因为 `secret-service` 是被**强制**的（见 `keyring.ts`），失败发生在
+**构造期**并抛 `Platform failure: DBus error`，会让工厂退到 FingerprintBackend，
+不是旧注释说的 "no result found"（那是读失败，属于另一档）。
 **反复填写**不是这一档的症状：那是 fallback 也失败（`$DSH_HOME/credentials`
 不可写）落到 MemoryBackend 才会发生；落到 FingerprintBackend 只需填一次。
 

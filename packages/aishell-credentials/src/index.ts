@@ -33,6 +33,7 @@ import { sign } from '@huaweidevtools/aishell-dsh-credentials-store/signer'
 import {
   createCredentialReconciler,
   type RecordStatus,
+  type StatusOp,
 } from './reconcile.ts'
 
 /** Plugin config — non-secret status the browser half reads. */
@@ -346,14 +347,19 @@ export function apply(ctx: Context, config: Config): void {
   //   2. When this entry is mounted without a Loader row (`ns === undefined`),
   //      `recordStatus` is a no-op — the mirror is then the only readback the
   //      GET route has.
+  //
+  // The mirror must track what the *document* holds, not what was last
+  // requested: `readStored`/`readHint` are the reconciler's baseline for
+  // "already recorded, nothing to send", so a mirror that advanced past a
+  // failed write would make reconcile believe the status was recorded and stop
+  // retrying it — leaving the browser reading the untouched document (it reads
+  // `configForms`, not this mirror) while every server-side reader sees the new
+  // value. The catch below therefore puts the mirror back.
   let recordedStored = config.credentialsStored.get() === true
   let recordedHint: string | null = config.accessKeyIdHint.get() || null
 
-  /** Record the non-secret status the browser half reads; a refused write only logs. */
-  const recordStatus: RecordStatus = (ops) => {
-    // Mirror first, so the reconcile baseline and the GET route readback track
-    // every write path (save, clear, reconcile) without waiting for the async
-    // settings write to flow back into config.
+  /** Apply one batch of ops to the mirror. */
+  const mirrorOps = (ops: readonly StatusOp[]): void => {
     for (const op of ops) {
       if (op.path[0] === 'credentialsStored') {
         recordedStored = op.op === 'set' && op.value === true
@@ -363,10 +369,30 @@ export function apply(ctx: Context, config: Config): void {
           : null
       }
     }
-    if (ns === undefined) return
+  }
+
+  /** Record the non-secret status the browser half reads; a refused write is rolled back. */
+  const recordStatus: RecordStatus = (ops) => {
+    // No Loader row: there is no document to write, so the mirror is the whole
+    // state and nothing can fail — reason (2) above.
+    if (ns === undefined) {
+      mirrorOps(ops)
+      return
+    }
+    const before = { stored: recordedStored, hint: recordedHint }
+    // Applied before the write so the GET route answers with the new value
+    // without waiting for `_commitVolatile` — reason (1) above.
+    mirrorOps(ops)
+    const after = { stored: recordedStored, hint: recordedHint }
     void ctx.settings.mutate(ns, ops).catch((error: unknown) => {
-      // The route already answered the browser; a refused status write only
-      // means the chip keeps its previous value until the next successful one.
+      // The refused write only logs, but the mirror must not keep the value the
+      // document never received. Revert only when the mirror still holds what
+      // this call wrote: a later write that has since moved it owns the current
+      // value, and its own outcome decides.
+      if (recordedStored === after.stored && recordedHint === after.hint) {
+        recordedStored = before.stored
+        recordedHint = before.hint
+      }
       ctx.logger.warn(error)
     })
   }
@@ -496,8 +522,14 @@ export function apply(ctx: Context, config: Config): void {
   // credential written after boot — the env's `sync-hw-creds` writes the
   // keyring every minute, and the first write can land after this plugin
   // started — surfaces in the UI within the next tick, without a restart.
-  // Steady state costs two keyring reads (kernel syscalls, microsecond-scale);
-  // status writes and IAM verifications happen only on a transition.
+  //
+  // Steady state costs three keyring reads per tick (AK, SK, and the token),
+  // measured at ~40ms on a Linux KWallet host — not the microseconds a
+  // "kernel syscall" figure would suggest, because `KeyringBackend` builds a
+  // fresh `Entry` per call and that construction dominates the read (~13ms vs
+  // ~2ms). It is a synchronous API, so the tick blocks the event loop.
+  // ~40ms every 30s is ~0.1% of wall clock and well worth the staleness it
+  // removes, but it is not free: raising this frequency is not a cheap knob.
   reconciler.reconcile()
   const reconcileTimer = setInterval(reconciler.reconcile, 30_000)
   ctx.effect(() => () => clearInterval(reconcileTimer),

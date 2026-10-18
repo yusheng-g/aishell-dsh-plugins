@@ -86,25 +86,51 @@ const HERO_PATCH_CSS = [
   '}',
 ].join('\n')
 
-/** Inject the hero headline patch CSS once at module load. */
-function injectHeroPatchCss(): void {
-  if (typeof document === 'undefined' || document.querySelector('style[data-aishell-hero-patch]')) return
-  const tag = document.createElement('style')
+/**
+ * A disposer undoing one module-level installation.
+ *
+ * The three helpers below all reach outside React — a `<style>` tag, event
+ * listeners, inserted nodes — so none of them is unwound by unmounting a
+ * component. They are installed through `ctx.effect` in `index.ts`, which runs
+ * the returned disposer on plugin unload. That matters beyond tidiness: the
+ * client loader tears a module down with `tearDownEntryFiber` (fiber effects)
+ * and `removeOwnedStyles` (only `style[data-plugin]` tags), so a bare
+ * `MutationObserver` on `document.body` is reachable by neither and would
+ * survive every HMR reload, accumulating one per reload.
+ */
+export type BrandDisposer = () => void
+
+/** Inject the hero headline patch CSS; the disposer removes the tag. */
+export function installHeroPatchCss(target: Document): BrandDisposer {
+  if (typeof target.querySelector !== 'function') return () => {}
+  if (target.querySelector('style[data-aishell-hero-patch]')) return () => {}
+  const tag = target.createElement('style')
   tag.dataset.aishellHeroPatch = ''
   tag.textContent = HERO_PATCH_CSS
-  document.head.appendChild(tag)
+  target.head.appendChild(tag)
+  return () => { tag.remove() }
 }
-
-injectHeroPatchCss()
 
 /**
  * JS hover bridge: CSS ~ only matches forward siblings, so hovering the
  * title text cannot trigger the logo's animation (the logo sits before the
  * title in DOM order). This adds a mouseenter/mouseleave listener on the
  * title span that toggles a class on the logo to trigger its bob animation.
+ *
+ * The disposer removes both listeners from every span it bridged, so a reload
+ * does not stack a second pair on the same element (the `data-` marker stops a
+ * *re-install* from adding them, but it also means a later disposer cannot
+ * find them by query alone — hence the bookkeeping below).
  */
-function bridgeHeroHover(): void {
-  if (typeof document === 'undefined') return
+export function installHeroHoverBridge(target: Document): BrandDisposer {
+  if (typeof target.querySelector !== 'function') return () => {}
+
+  /** Every listener this install added, so the disposer can take them off. */
+  const bridged: Array<{
+    element: HTMLElement
+    onEnter: () => void
+    onLeave: () => void
+  }> = []
 
   const bridge = (root: ParentNode): void => {
     const groups = root.querySelectorAll<HTMLElement>('[class*="titleGroup"]')
@@ -112,20 +138,23 @@ function bridgeHeroHover(): void {
       const titleSpan = group.children[0] as HTMLElement | undefined
       if (!titleSpan || titleSpan.dataset.aishellHoverBridged === 'true') continue
       titleSpan.dataset.aishellHoverBridged = 'true'
-      titleSpan.addEventListener('mouseenter', () => {
+      const onEnter = (): void => {
         const headline = titleSpan.closest('[class*="headline"]')
         const fish = headline?.querySelector<HTMLElement>('[class*="fish"]')
         fish?.classList.add('aishell-logo-hover')
-      })
-      titleSpan.addEventListener('mouseleave', () => {
+      }
+      const onLeave = (): void => {
         const headline = titleSpan.closest('[class*="headline"]')
         const fish = headline?.querySelector<HTMLElement>('[class*="fish"]')
         fish?.classList.remove('aishell-logo-hover')
-      })
+      }
+      titleSpan.addEventListener('mouseenter', onEnter)
+      titleSpan.addEventListener('mouseleave', onLeave)
+      bridged.push({ element: titleSpan, onEnter, onLeave })
     }
   }
 
-  bridge(document)
+  bridge(target)
   const observer = new MutationObserver((mutations) => {
     for (const m of mutations) {
       for (const node of m.addedNodes) {
@@ -133,10 +162,21 @@ function bridgeHeroHover(): void {
       }
     }
   })
-  observer.observe(document.body, { childList: true, subtree: true })
-}
+  observer.observe(target.body, { childList: true, subtree: true })
 
-bridgeHeroHover()
+  return () => {
+    observer.disconnect()
+    for (const { element, onEnter, onLeave } of bridged) {
+      element.removeEventListener('mouseenter', onEnter)
+      element.removeEventListener('mouseleave', onLeave)
+      delete element.dataset.aishellHoverBridged
+      element.closest('[class*="headline"]')
+        ?.querySelector<HTMLElement>('[class*="fish"]')
+        ?.classList.remove('aishell-logo-hover')
+    }
+    bridged.length = 0
+  }
+}
 
 /**
  * Render the AI Shell mark with the presentation requested by its host surface.
@@ -181,9 +221,15 @@ export function AishellHeroBrandMark({ size, className }: HeroBrandMarkOwnerProp
  * Insert "Powered by deepseek-harness" below the hero headline, centered
  * inside .stack. Uses a MutationObserver because the hero mounts/unmounts
  * as the user navigates between sessions.
+ *
+ * The disposer stops the observer and removes every label this install added,
+ * so unloading the plugin leaves the hero exactly as it found it.
  */
-function injectPoweredBy(): void {
-  if (typeof document === 'undefined') return
+export function installPoweredBy(target: Document): BrandDisposer {
+  if (typeof target.querySelector !== 'function') return () => {}
+
+  /** The labels this install inserted, for removal on dispose. */
+  const inserted: HTMLElement[] = []
 
   const insert = (root: ParentNode): void => {
     const stacks = root.querySelectorAll<HTMLElement>('[class*="stack"]')
@@ -191,7 +237,7 @@ function injectPoweredBy(): void {
       // Only insert into the hero .stack (it contains a .headline).
       if (!stack.querySelector('[class*="headline"]')) continue
       if (stack.querySelector('[data-aishell-powered-by]')) continue
-      const label = document.createElement('div')
+      const label = target.createElement('div')
       label.dataset.aishellPoweredBy = ''
       label.style.cssText = 'text-align:center;font-size:11px;font-weight:400;line-height:16px;color:var(--dsw-alias-label-quaternary, #999);user-select:none;white-space:nowrap;'
       label.textContent = 'Powered by deepseek-harness'
@@ -202,10 +248,11 @@ function injectPoweredBy(): void {
       } else {
         stack.appendChild(label)
       }
+      inserted.push(label)
     }
   }
 
-  insert(document)
+  insert(target)
   const observer = new MutationObserver((mutations) => {
     for (const m of mutations) {
       for (const node of m.addedNodes) {
@@ -213,7 +260,11 @@ function injectPoweredBy(): void {
       }
     }
   })
-  observer.observe(document.body, { childList: true, subtree: true })
-}
+  observer.observe(target.body, { childList: true, subtree: true })
 
-injectPoweredBy()
+  return () => {
+    observer.disconnect()
+    for (const label of inserted) label.remove()
+    inserted.length = 0
+  }
+}

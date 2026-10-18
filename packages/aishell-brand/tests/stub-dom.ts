@@ -58,6 +58,13 @@ declare class ElementStub {
   className: string
   nodeType: number
   parentElement: ElementStub | null
+  readonly dataset: Record<string, string>
+  readonly classList: {
+    add: (name: string) => void
+    remove: (name: string) => void
+    contains: (name: string) => boolean
+  }
+  readonly listeners: Map<string, Array<() => void>>
   constructor(tagName: string)
   get children(): ElementStub[]
   getAttribute(name: string): string | null
@@ -66,13 +73,20 @@ declare class ElementStub {
   hasAttribute(name: string): boolean
   get rel(): string
   appendChild<T extends Node>(child: T): T
+  insertBefore<T extends Node>(child: T, before: Node | null): T
   remove(): void
   classIncludes(fragment: string): boolean
+  /** Inline style; only `cssText` is read or written by the modules here. */
+  readonly style: { cssText: string }
   get textContent(): string
   set textContent(value: string)
   closest(selector: string): ElementStub | null
   querySelectorAll(selector: string): ElementStub[]
   querySelector(selector: string): ElementStub | null
+  addEventListener(type: string, handler: () => void): void
+  removeEventListener(type: string, handler: () => void): void
+  /** Dispatch one event, as the browser would (the spec drives it). */
+  dispatch(type: string): void
 }
 
 // The element stub itself. Declared through a class expression so the
@@ -84,7 +98,79 @@ const ElementClass = class {
   className = ''
   readonly nodeType = NODE_ELEMENT
   parentElement: ElementStub | null = null
+  /** Event type → handlers, so `removeEventListener` can actually remove. */
+  readonly listeners = new Map<string, Array<() => void>>()
+  /** Inline style; `cssText` is the only member the modules here touch. */
+  readonly style = { cssText: '' }
   constructor(tagName: string) { this.tagName = tagName.toUpperCase() }
+
+  /**
+   * `dataset`, backed by `attributes` the way the DOM backs it: `dataset.foo`
+   * is the `data-foo` attribute, camelCase mapped to kebab-case. Backed rather
+   * than parallel so `querySelector('[data-x]')` sees what `dataset.x = ''`
+   * wrote — the modules under test rely on exactly that round trip.
+   */
+  get dataset(): Record<string, string> {
+    const attributes = this.attributes
+    return new Proxy({} as Record<string, string>, {
+      get: (_target, key: string) => attributes.get(camelToData(key)) ?? undefined,
+      set: (_target, key: string, value: string) => {
+        if (value === undefined || value === null) attributes.delete(camelToData(key))
+        else attributes.set(camelToData(key), value)
+        return true
+      },
+      deleteProperty: (_target, key: string) => {
+        attributes.delete(camelToData(key))
+        return true
+      },
+      has: (_target, key: string) => attributes.has(camelToData(key)),
+      ownKeys: () => [...attributes.keys()].filter(name => name.startsWith('data-')),
+      getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true }),
+    })
+  }
+
+  /** `classList`, backed by `className` so `[class*="…"]` sees the changes. */
+  get classList(): { add: (n: string) => void, remove: (n: string) => void, contains: (n: string) => boolean } {
+    const read = (): string[] => this.className.split(/\s+/).filter(part => part !== '')
+    const write = (names: string[]): void => { this.className = names.join(' ') }
+    return {
+      add: (name: string) => { const names = read(); if (!names.includes(name)) write([...names, name]) },
+      remove: (name: string) => { write(read().filter(part => part !== name)) },
+      contains: (name: string) => read().includes(name),
+    }
+  }
+
+  addEventListener(type: string, handler: () => void): void {
+    const handlers = this.listeners.get(type) ?? []
+    handlers.push(handler)
+    this.listeners.set(type, handlers)
+  }
+
+  removeEventListener(type: string, handler: () => void): void {
+    const handlers = this.listeners.get(type)
+    if (handlers === undefined) return
+    const index = handlers.indexOf(handler)
+    if (index !== -1) handlers.splice(index, 1)
+  }
+
+  /** Dispatch one event, as the browser would; the spec drives it. */
+  dispatch(type: string): void {
+    // Snapshot before iterating: a handler may remove itself (the shadows'
+    // disposers do), and mutating the array mid-loop would skip the next one.
+    const handlers = this.listeners.get(type)
+    if (handlers === undefined) return
+    for (const handler of Array.from(handlers)) handler()
+  }
+
+  insertBefore<T extends Node>(child: T, before: Node | null): T {
+    const index = before === null ? -1 : this.childNodes.indexOf(before)
+    if (index === -1) return this.appendChild(child)
+    this.childNodes.splice(index, 0, child)
+    if (child instanceof ElementClass || child instanceof TextClass) {
+      ;(child as unknown as AnyNode).parentElement = this as unknown as ElementStub
+    }
+    return child
+  }
 
   get children(): ElementStub[] {
     return this.childNodes.filter(node => node instanceof ElementClass) as unknown as ElementStub[]
@@ -163,23 +249,43 @@ const ElementClass = class {
   }
 }
 
-/** One selector the stub understands: 'tag', '[attr]', '[attr="value"]',
- * or 'tag[attr]' / 'tag[attr="value"]' combinations. */
+/** `data-foo-bar` for a `dataset.fooBar` key, as the DOM maps it. */
+function camelToData(key: string): string {
+  return `data-${key.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`
+}
+
+/**
+ * One selector the stub understands: 'tag', '[attr]', '[attr="value"]',
+ * '[class*="value"]', or 'tag[attr]' / 'tag[attr="value"]' / 'tag[class*="v"]'
+ * combinations.
+ *
+ * `[class*="…"]` is not a nicety: the host's class names are CSS-module
+ * hashes, so every shadow in this package matches them by substring. A stub
+ * that could not answer that selector would make those modules untestable.
+ */
 function matches(element: ElementStub, selector: string): boolean {
-  const combined = selector.match(/^([a-zA-Z][a-zA-Z0-9-]*)\[([a-zA-Z-]+)(?:="([^"]*)")?\]$/)
+  const combined = selector.match(/^([a-zA-Z][a-zA-Z0-9-]*)\[([a-zA-Z-]+)(\*)?(?:="([^"]*)")?\]$/)
   if (combined !== null) {
     const tag = combined[1] as string
     const name = combined[2] as string
-    const value = combined[3]
-    const stored = (element as unknown as { attributes: Map<string, string> }).attributes.get(name)
+    const substring = combined[3] === '*'
+    const value = combined[4]
     if ((element as unknown as { tagName: string }).tagName !== tag.toUpperCase()) return false
+    if (name === 'class' && substring) {
+      return value !== undefined && (element as unknown as { className: string }).className.includes(value)
+    }
+    const stored = (element as unknown as { attributes: Map<string, string> }).attributes.get(name)
     if (value === undefined) return stored !== undefined
     return stored === value
   }
-  const attribute = selector.match(/^\[([a-zA-Z-]+)(?:="([^"]*)")?\]$/)
+  const attribute = selector.match(/^\[([a-zA-Z-]+)(\*)?(?:="([^"]*)")?\]$/)
   if (attribute !== null) {
     const name = attribute[1] as string
-    const value = attribute[2]
+    const substring = attribute[2] === '*'
+    const value = attribute[3]
+    if (name === 'class' && substring) {
+      return value !== undefined && (element as unknown as { className: string }).className.includes(value)
+    }
     const stored = (element as unknown as { attributes: Map<string, string> }).attributes.get(name)
     if (value === undefined) return stored !== undefined
     return stored === value

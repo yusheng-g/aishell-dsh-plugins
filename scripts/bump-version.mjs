@@ -12,11 +12,9 @@
  *     published package, so a bump that reaches it is wrong. Excluding it needs
  *     a `--filter '!<root name>'` that is not obvious from the command's help.
  *
- *  2. The rebuild. Each client bundle bakes its package's version in at build
- *     time (`__AISHELL_DSH_VERSION__`, read from `package.json` by
- *     `shared/tsdown.client.ts`) so the brand badge can show it. Bump without
- *     rebuilding and the manifest says one version while the UI displays the
- *     previous one — with nothing failing.
+ *  2. The rebuild. `lib/` is what actually ships and it is gitignored, so a
+ *     bump without a rebuild would publish the previous build under the new
+ *     version number — with nothing failing.
  *
  *  3. The check. `scripts/check-packages.mjs` packs each package and asserts
  *     the tarball matches its manifest. Cheap, and it runs automatically at
@@ -95,48 +93,6 @@ if (spec === undefined) {
 if (positional.length > 1) {
   console.error(`[bump] unexpected extra argument(s): ${positional.slice(1).join(' ')}`)
   process.exit(1)
-}
-
-/** The build-time symbol a package's client source reads to display a version. */
-const VERSION_SYMBOL = '__AISHELL_DSH_VERSION__'
-
-/**
- * Whether a package's client source reads the build-time version symbol.
- *
- * Determined from the source, not from the built bundle: asking "does the
- * bundle contain the previous version?" looks equivalent and is not — a build
- * that baked some *other* version leaves the previous one absent, so the
- * package gets skipped precisely when it is wrong. That was this check's first
- * version, and a mutation test (hardcoding an older version in the tsdown
- * define) walked straight through it.
- *
- * @param pkgDir - the package root.
- * @returns true when some `.ts`/`.tsx` file under `src/` reads the symbol.
- */
-function bakesVersion(pkgDir) {
-  const walk = (dir) => {
-    let entries
-    try {
-      entries = readdirSync(dir, { withFileTypes: true })
-    } catch {
-      return false
-    }
-    for (const entry of entries) {
-      const path = join(dir, entry.name)
-      if (entry.isDirectory()) {
-        if (walk(path)) return true
-        continue
-      }
-      if (!entry.name.endsWith('.ts') && !entry.name.endsWith('.tsx')) continue
-      try {
-        if (readFileSync(path, 'utf8').includes(VERSION_SYMBOL)) return true
-      } catch {
-        // Unreadable file; it cannot be the reference we are looking for.
-      }
-    }
-    return false
-  }
-  return walk(join(pkgDir, 'src'))
 }
 
 const rootManifest = readManifest(join(REPO_ROOT, 'package.json'))
@@ -224,54 +180,24 @@ if (rootNow?.version !== rootManifest.version) {
 
 console.log(`\n[bump] all ${after.length} package(s) now at ${nextVersion}`)
 
-// ── 3. Rebuild, so the version baked into each client bundle follows ────────
+// ── 3. Rebuild ──────────────────────────────────────────────────────────────
 //
-// `shared/tsdown.client.ts` reads the version from package.json at build time
-// and defines it as `__AISHELL_DSH_VERSION__` in the browser bundle. Skipping
-// this leaves the UI reporting the previous version while the manifest reports
-// the new one, with no error anywhere.
+// The manifests carry the new version; `lib/` is what actually ships, and it is
+// gitignored, so a stale build would publish code that predates the bump. This
+// is the only step that makes the two agree.
 
 if (flags.has('--no-build')) {
-  console.log('[bump] --no-build: skipping the rebuild; the client bundles still carry the previous version')
+  console.log('[bump] --no-build: skipping the rebuild; lib/ still holds the previous build')
 } else {
-  console.log('\n[bump] rebuilding so the baked version follows')
+  console.log('\n[bump] rebuilding')
   try {
     execFileSync('pnpm', ['run', 'build'], { cwd: REPO_ROOT, stdio: 'inherit' })
   } catch {
     console.error(
-      '\n[bump] the rebuild failed. The manifests are bumped but the client\n' +
-        '  bundles still carry the previous version — fix the build before publishing.',
+      '\n[bump] the rebuild failed. The manifests are bumped but lib/ is stale —\n' +
+        '  fix the build before publishing.',
     )
     process.exit(1)
-  }
-
-  // Assert the bake positively: a package whose client source reads the
-  // symbol must have the new version in its bundle. Requiring the new version
-  // is the only form of this check that cannot be satisfied by accident.
-  const unbaked = []
-  const checkedBundles = []
-  for (const pkg of after) {
-    if (!bakesVersion(pkg.dir)) continue
-    let source
-    try {
-      source = readFileSync(join(pkg.dir, 'lib', 'client.js'), 'utf8')
-    } catch {
-      unbaked.push(`${pkg.name} (no lib/client.js — was it built?)`)
-      continue
-    }
-    checkedBundles.push(pkg.name)
-    if (!source.includes(nextVersion)) unbaked.push(pkg.name)
-  }
-  if (unbaked.length > 0) {
-    console.error(
-      `[bump] these client bundles do not contain the new version ${nextVersion}: ${unbaked.join(', ')}\n` +
-        '  They embed a version, so the badge would display one that does not match\n' +
-        '  the published package. Rebuild with --no-build omitted and investigate.',
-    )
-    process.exit(1)
-  }
-  if (checkedBundles.length > 0) {
-    console.log(`[bump] verified ${checkedBundles.length} client bundle(s) embed ${nextVersion}`)
   }
 }
 
@@ -297,5 +223,5 @@ console.log(
     (flags.has('--no-build') ? ' (bundles not rebuilt)' : '') +
     '\n\nNext:\n' +
     `  git add -A && git commit -m "chore: bump version to ${nextVersion}"\n` +
-    '  pnpm -r publish --tag beta --publish-branch main',
+    '  pnpm run publish',
 )

@@ -14,7 +14,7 @@
  * packages are simple enough to not need them).
  */
 import { readFile } from 'node:fs/promises'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { isAbsolute, resolve as resolvePath, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { UserConfig } from 'tsdown'
@@ -40,19 +40,6 @@ const CSS_VIRTUAL_SUFFIX = '.mjs'
 
 const isExternal = (source: string): boolean =>
   PLATFORM_EXTERNALS.some(p => source === p || source.startsWith(p + '/'))
-
-/**
- * Read the building package's version from its package.json, baked into the
- * client bundle as __AISHELL_DSH_VERSION__ so the brand badge can display it.
- */
-function buildPackageVersion(): string {
-  try {
-    const manifest = JSON.parse(readFileSync(resolvePath(process.cwd(), 'package.json'), 'utf8'))
-    return typeof manifest.version === 'string' ? manifest.version : ''
-  } catch {
-    return ''
-  }
-}
 
 /** Resolve a CSS module import path relative to its importer. */
 function sourceAssetPath(source: string, importer: string): string {
@@ -101,9 +88,6 @@ export function clientBundle(id: string, libEntry: readonly string[]): UserConfi
     clean: false,
     sourcemap: true,
     external: isExternal,
-    define: {
-      __AISHELL_DSH_VERSION__: JSON.stringify(buildPackageVersion()),
-    },
     outputOptions: {
       entryFileNames: 'client.js',
       banner: BANNER,

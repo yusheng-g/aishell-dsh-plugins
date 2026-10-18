@@ -12,7 +12,14 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { AishellBrandMark, AishellBrandName, AishellHeroBrandMark } from './Brand.tsx'
+import {
+  AishellBrandMark,
+  AishellBrandName,
+  AishellHeroBrandMark,
+  installHeroHoverBridge,
+  installHeroPatchCss,
+  installPoweredBy,
+} from './Brand.tsx'
 import { installTitleShadow } from './title-shadow.ts'
 import { installFaviconShadow } from './favicon-shadow.ts'
 import { installRunningMarkShadow } from './running-mark-shadow.ts'
@@ -35,6 +42,15 @@ export function apply(ctx: ClientContext): void {
   // away, restoring the official behavior (a default, not a force). Each
   // is a no-op outside a DOM environment.
   if (typeof document !== 'undefined') {
+    // Hero headline patch CSS, its JS hover bridge, and the "Powered by"
+    // label. These three reach outside React (a style tag, listeners,
+    // inserted nodes), so they are installed here rather than at module load:
+    // the client loader tears a module down with `tearDownEntryFiber` and
+    // `removeOwnedStyles`, neither of which can reach a module-level
+    // MutationObserver on document.body — it would survive every HMR reload.
+    ctx.effect(() => installHeroPatchCss(document), 'aishell-brand: hero patch css')
+    ctx.effect(() => installHeroHoverBridge(document), 'aishell-brand: hero hover bridge')
+    ctx.effect(() => installPoweredBy(document), 'aishell-brand: powered-by label')
     // Window title: the product name in document.title is rewritten at
     // every write.
     ctx.effect(() => installTitleShadow(document), 'aishell-brand: window title shadow')

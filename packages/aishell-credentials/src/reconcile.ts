@@ -151,8 +151,16 @@ export function createCredentialReconciler(deps: CredentialReconcilerDeps): Cred
         .catch(() => {
           // Throttled by the fingerprint guard: the same material is retried
           // only when it changes. A failure leaves the stored credential
-          // untouched; the chips show "stored (unverified)" rather than
-          // "unconfigured" once D3's three-state judgement lands.
+          // untouched, and the chips keep their two-state judgement
+          // (`Boolean(hint)`), so a credential that verified once but fails
+          // now reads as "unconfigured" until a later verify succeeds.
+          //
+          // Two states is deliberate, not an unfinished three. A middle
+          // "stored but unverified" state would hold the label at that state
+          // *while* a retry is in flight, so a rotation would look like it
+          // had not refreshed — the opposite of what the reconcile loop is
+          // here for. Keeping the judgement on the hint means the refresh
+          // path is one write with no intermediate render.
         })
     },
 
