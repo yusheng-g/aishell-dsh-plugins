@@ -184,6 +184,16 @@ export class ConnectionSupervisor {
       // and the cooldown keeps the next one honest.
       return undefined
     }
+    // `connect()` is the long await, and `dispose()` can land inside it. At
+    // that moment `this.client` is still undefined (this assignment has not
+    // run), so dispose's own `close()` is a no-op and the supervisor is
+    // marked disposed with nothing to reap. Adopting the connection here
+    // would leave the child process running under no owner: the plugin is
+    // gone, so nothing will ever close it. Reap it instead and decline.
+    if (this.disposed) {
+      await client.close()
+      return undefined
+    }
     this.client = client
     this.cooldownUntil = 0
     this.deps.log.info(`已连接 MCP 服务器（拉起命令：${this.deps.launchDescription}）`)

@@ -250,4 +250,47 @@ describe('onConnected and dispose', () => {
     // terminal (no "connection dropped" warning for an orderly teardown).
     expect(supervisor.currentClient()).toBeUndefined()
   })
+
+  it('a dispose during an in-flight revive still closes the client it connected', async () => {
+    // The window: `acquire()` passes its `disposed` check, then `revive()`
+    // awaits `client.connect()` — and dispose lands before that resolves.
+    // At dispose time `this.client` is still undefined (revive assigns it
+    // only after the await), so `dispose()`'s own `close()` is a no-op on
+    // nothing. If revive then assigns and logs success, the child process
+    // stays alive with no owner: the plugin is gone, nothing holds a
+    // reference, and the close that would reap it never comes.
+    let releaseConnect: (() => void) | undefined
+    const deps = makeDeps({
+      createClient: () => {
+        /** Closed-notification registered by the supervisor. */
+        let closedNotify: (() => void) | undefined
+        const client = {
+          connect: vi.fn(() => new Promise<void>((resolve) => {
+            // Hold the connection open until the spec releases it.
+            releaseConnect = resolve
+          })),
+          close: vi.fn(async () => { closedNotify?.() }),
+          onClosed: vi.fn((notify: () => void) => { closedNotify = notify }),
+          client: { marker: true },
+        }
+        created.push(client)
+        return client as never
+      },
+    })
+    const supervisor = new ConnectionSupervisor(deps)
+
+    const reviving = supervisor.acquire()
+    // Let revive reach its `await client.connect()`.
+    await vi.advanceTimersByTimeAsync(0)
+    expect(releaseConnect).toBeDefined()
+
+    supervisor.dispose()
+    releaseConnect!()
+    await reviving
+
+    // The connected client must not be left running: either revive declined
+    // to adopt it (and closed it), or it never became the live client.
+    expect(supervisor.currentClient()).toBeUndefined()
+    expect(created[0]?.close).toHaveBeenCalled()
+  })
 })

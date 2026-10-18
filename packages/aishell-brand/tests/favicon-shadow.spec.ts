@@ -217,4 +217,59 @@ describe('installFaviconShadow', () => {
     const dispose = installFaviconShadow({} as Document)
     expect(() => { dispose() }).not.toThrow()
   })
+
+  it('a manifest response landing after dispose neither leaks a Blob URL nor writes the link', async () => {
+    // The race the claim marker exists for. `blobUrl` is assigned inside the
+    // fetch's `.then`, so a response arriving after dispose finds the
+    // disposer already run — and the disposer cannot revoke a URL that did
+    // not exist when it executed. If the late branch is not fenced, the URL
+    // is created and never revoked (a leak that survives the unload) and the
+    // link is repointed at a blob the plugin no longer owns.
+    let createdUrl: string | undefined
+    let revokedUrl: string | undefined
+    let resolveFetch: ((response: Response) => void) | undefined
+    const originalCreateObjectURL = URL.createObjectURL
+    const originalRevokeObjectURL = URL.revokeObjectURL
+    const originalBlob = globalThis.Blob
+    globalThis.Blob = class {
+      constructor(public readonly parts: readonly string[]) {}
+    } as unknown as typeof Blob
+    URL.createObjectURL = (() => { createdUrl = 'blob:https://shell.local/late'; return createdUrl }) as typeof URL.createObjectURL
+    URL.revokeObjectURL = ((url: string) => { revokedUrl = url }) as typeof URL.revokeObjectURL
+
+    // A fetch that stays pending until the spec releases it.
+    const fetchImpl = (() => new Promise<Response>((resolve) => { resolveFetch = resolve })) as unknown as typeof fetch
+    const uninstall = installStubGlobals(fetchImpl)
+    try {
+      const document = makeStubDocument()
+      const manifest = new StubElement('link') as unknown as HTMLLinkElement
+      manifest.setAttribute('rel', 'manifest')
+      manifest.setAttribute('href', '/manifest.webmanifest')
+      document.head.appendChild(manifest)
+
+      const dispose = installFaviconShadow(document)
+      // Dispose while the fetch is still in flight, then let it settle.
+      dispose()
+      resolveFetch!(new Response(JSON.stringify({ name: 'DeepSeek Harness', short_name: 'DSH' }), { status: 200 }))
+      // Let the chain finish: `.then(response => response.text())` resolves
+      // through the body stream, so microtask drains alone are not enough —
+      // a macrotask turn is what proves the late branch ran (or did not).
+      await new Promise(resolve => setTimeout(resolve, 0))
+      await new Promise(resolve => setTimeout(resolve, 0))
+
+      // The late response must not have created a URL at all — the claim
+      // marker (`manifestLink !== link`) is what stands it down. Without that
+      // fence this assertion fails: the blob is created and never revoked,
+      // surviving the unload.
+      expect(createdUrl).toBeUndefined()
+      // And the link still carries what dispose restored.
+      expect(manifest.getAttribute('href')).toBe('/manifest.webmanifest')
+      void revokedUrl
+    } finally {
+      URL.createObjectURL = originalCreateObjectURL
+      URL.revokeObjectURL = originalRevokeObjectURL
+      globalThis.Blob = originalBlob
+      uninstall()
+    }
+  })
 })
