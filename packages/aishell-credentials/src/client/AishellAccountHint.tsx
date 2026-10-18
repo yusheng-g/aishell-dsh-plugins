@@ -27,13 +27,9 @@ import type { InjectFace, PropsRuntime, PropsLocale, TranslateNS } from '@deepse
 // Type-only: merges the `aishell` key into LocaleNamespaceMap.
 import type {} from './locales.ts'
 import { usePermissionMode } from './permission-mode.ts'
-import { CHIP_CLASS, HUAWEI_LOGO_PATH, HUAWEI_RED, ensureChipStyles } from './huawei-mark.ts'
+import { CHIP_CLASS, HUAWEI_LOGO_PATH, HUAWEI_RED } from './huawei-mark.ts'
 import type { CredentialStatus } from './credential-status.ts'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
-
-// Inject the shared hover/focus rule once at module load. Both chips call
-// this; the id guard inside makes the second call a no-op.
-ensureChipStyles()
 
 /** The chip-facing open callback shape (ctx already bound in apply). */
 export type OpenCredentialFormCallback = () => void

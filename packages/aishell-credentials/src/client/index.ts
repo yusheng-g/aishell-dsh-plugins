@@ -37,6 +37,7 @@ import { AishellHeroChip, type AishellHeroChipInjected } from './AishellHeroChip
 import { CredentialRequestForm, type CredentialRequestFormInjected } from './CredentialRequestForm.tsx'
 import { DISMISS_ROUTE, isCredentialForm } from './CredentialFormInteraction.ts'
 import { createCredentialFormVisibility } from './credential-form-visibility.ts'
+import { installChipStyles } from './huawei-mark.ts'
 import { NS, zh, en, type AishellLocaleKey } from './locales.ts'
 
 /** Non-secret status fields of the Host entry this page reads. */
@@ -170,6 +171,12 @@ export function apply(ctx: ClientContext): void {
   // typed `t`.
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'aishell-credentials: dictionaries')
   const t = ctx.locale.bind(NS)
+
+  // The chips' shared hover/focus sheet. Installed here rather than by either
+  // component: both carry the same CHIP_CLASS, so one sheet serves both and a
+  // per-component installer would contend for the same dedupe key. Owning it
+  // on this fiber is also what makes a reload pick up an edited rule.
+  installChipStyles(ctx)
 
   const form = ctx.configForms.get<AishellSettings>(AISHELL_CREDENTIALS_NS)
   // Presence + verdict the form and the chips report: the Host-written
