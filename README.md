@@ -91,18 +91,19 @@ Every plugin package declares its own `cordis.patch.yml` and a matching
 `dsh.bundle` entry, so a package installed on its own is activated by the
 loader rather than landing as an inert dependency.
 
-### Pin the DSH peer while its `latest` tag lags
+### Pin the DSH dependency while its `latest` tag lags
 
-Every plugin requires `>=0.2.0-0 <0.3.0-0`, but the `latest` dist-tag on
-`@deepseek-ai/dsh-base` and `@deepseek-ai/dsh-mcp-client` still points at
-`0.0.1-rc.1`, which that range excludes. A plain install therefore resolves the
-`aishell-dsh-base` peer to a version it cannot use, and npm reports
-`ERESOLVE overriding peer dependency` for each plugin. The `0.2.x` builds are
-published — only the tag is behind — so name the version once and the warnings
-disappear:
+Every plugin accepts exactly the four vetted DSH hosts (see
+[DSH version compatibility](#dsh-version-compatibility)), but the `latest`
+dist-tag on `@deepseek-ai/dsh-base` and `@deepseek-ai/dsh-mcp-client` still
+points at `0.0.1-rc.1`, which the enumeration excludes. A plain install
+therefore resolves the `aishell-dsh-base` peer to a version it cannot use, and
+npm reports `ERESOLVE overriding peer dependency` for each plugin. The vetted
+builds are published — only the tag is behind — so name the version once and
+the warnings disappear:
 
 ```sh
-npm install @deepseek-ai/dsh-base@0.2.0-rc.2
+npm install @deepseek-ai/dsh-base@0.2.1-rc.2
 ```
 
 This is a statement about the upstream tags, not about these packages: nothing
@@ -151,16 +152,28 @@ Use `--tag beta` while the version is a prerelease, so it does not become
 
 ## DSH version compatibility
 
-DSH is in developer preview — APIs may break between releases. Every plugin package declares its `@deepseek-ai/dsh-*` dependencies (peer and dev alike) as:
+DSH is in developer preview — APIs may break between releases. Every plugin
+package declares its `@deepseek-ai/dsh-*` dependencies (peer and dev alike) as
+an explicit enumeration of the four hosts this set has been vetted against:
 
 ```
->=0.2.0-0 <0.3.0-0
+0.2.0-rc.1 || 0.2.1-rc.1 || 0.2.1-rc.2 || 0.2.1
 ```
 
-which admits the whole `0.2.x` line — including prereleases of `0.2.0` — and refuses `0.3.0` and up. Two consequences worth knowing:
+which admits exactly those four and refuses everything else — `0.2.1-alpha.*`,
+`0.2.1-rc.3` and later rcs, `0.2.2`, and the whole `0.3` line. Two consequences
+worth knowing:
 
-- **A new `0.2.x` patch is admitted automatically.** `0.2.1`, `0.2.9`, and any future patch of the line need no manifest change.
-- **A prerelease of a *later* patch is not.** semver only admits a prerelease when the range carries a comparator on that exact `major.minor.patch` with a prerelease of its own. `0.2.0-rc.1` unlocks the `0.2.0` tuple, so `0.2.1-rc.1` and `0.2.2-rc.1` fall outside. DSH ships `alpha → rc → stable` per patch, so when it opens a new patch's prerelease line the range has to be widened here — otherwise the plugins silently fail to activate on that build.
+- **A newly vetted host is a deliberate manifest change.** Nothing outside the
+  four is admitted automatically: when DSH ships a build this set should
+  support (`0.2.1-rc.3`, `0.2.1` final, …), the enumeration is widened here
+  after typecheck and tests pass against it — compatibility is chosen, never
+  inherited from a range.
+- **A plain version comparator does not cover its own prereleases.** semver
+  matches a prerelease only against a comparator on the same exact
+  `major.minor.patch` that itself carries a prerelease, so the bare `0.2.1`
+  entry admits the `0.2.1` final and nothing else — the rc entries beside it
+  are load-bearing, never redundant.
 
 When upgrading DSH, run `pnpm run typecheck` to catch API changes.
 
