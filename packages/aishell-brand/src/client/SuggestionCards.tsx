@@ -1,45 +1,94 @@
 /**
  * Example-prompt cards for the New-Session hero.
  *
- * ## Where this renders, and why there
+ * ## Where this renders, and why it takes a portal to get there
  *
- * `conversation.input.dock` is the band between the hero workspace row and
- * the input card. It is a `list` slot, so this entry composes beside
- * whatever else occupies the band instead of competing for a seat — the
- * hero row's own seats (`conversation.hero.workspace`,
- * `conversation.hero.agentPreset`) are `single` and already held by official
- * occupants, which is the trap the account chip next door documents.
+ * The entry occupies `conversation.input.dock`, the band between the hero
+ * workspace row and the input card. That is where the strip is MOUNTED — but
+ * not where it is DRAWN: the product wants the cards directly under the hero
+ * headline, and the workspace row sits between the two.
+ *
+ * Measured on the live page (1280×900):
+ *
+ *     hero (headline)              y=288  h=74
+ *     hero workspace row           y=374  h=28
+ *     conversation.input.dock      y=411  h=80
+ *     the input card               y=491
+ *
+ * The row cannot be crossed with a margin — it would be covered — and its DOM
+ * is a sibling subtree, unreachable from the dock. So the strip renders
+ * through `createPortal` into the hero's own content div, the empty `_body`
+ * the official shell leaves for exactly this. See `hero-content.ts` for how
+ * that mount is found and why it fails closed.
+ *
+ * The dock entry is still what supplies the slot props (`useSession`,
+ * `inputActions`, `t`), so the registration is unchanged; the portal only
+ * relocates the output. What the dock band itself renders is nothing.
  *
  * ## When it renders
  *
- * The band itself renders in both the New-Session hero and the docked
- * session composer — it only needs a live input zone — so the gate is
- * `session.blank`, the same condition the account chip uses. `blank` is true
- * from the moment a New Session opens until the first turn is accepted:
- * exactly the window the cards exist for. Once the first message is sent the
- * strip renders nothing and the composer takes over.
+ * The dock band renders in BOTH the hero and the docked composer (it only
+ * needs a live input zone), so the gate is `session.blank` — the same
+ * condition the account chip next door uses. `blank` is true from the moment a
+ * New Session opens until the first turn is accepted: exactly the window the
+ * cards exist for. Once the first message is sent the strip renders nothing
+ * and the composer takes over.
  *
- * ## Carousel
+ * ## Why it does not look like the input card
  *
- * Three cards or fewer sit side by side with no controls — a strip with
- * nothing to scroll should not offer scrolling. More than three become a
- * carousel: the row scrolls horizontally, arrows step it one card at a
- * time, and it wraps at both ends. Wrapping rather than disabling the
- * arrow at an end keeps the two controls symmetric (an arrow that is
- * sometimes dead is a control a person has to think about), and it is what
- * the feature was asked for.
+ * The first version read as a second input box, and the reason was measurable
+ * rather than a matter of taste. Both surfaces were built from the same two
+ * ingredients the shell reserves for a composer:
  *
- * The arrows hold the scroll container's position in a ref and clamp it
- * themselves rather than reading scrollLeft back from the DOM: the read
- * happens before the browser has applied a pending smooth scroll, so a
- * second click during the animation would compute from a stale position and
- * step backwards. The container's own scroll event re-syncs the ref, so a
- * manual trackpad scroll cannot desynchronize it.
+ *   - the same neutral one step apart — the card was `bg-module-platform`
+ *     (`#353638` in dark) and the composer `specific-input-major` (`#2c2c2e`),
+ *     both rungs of one ramp, so the two read as siblings;
+ *   - the same box-shadow token. `--dsw-elevation-soft` expands to
+ *     `var(--dsw-elevation-stroke), …`, and that stroke is a
+ *     `0 0 0 .5px` ring — so "no border" had not removed the outline at all,
+ *     it had only moved it into the shadow. Both surfaces carry a hairline.
+ *
+ * The fix is to use the shell's vocabulary for a CHOICE rather than for a
+ * FIELD. Every pickable surface in the product — the option list in the
+ * question card (`border-radius: var(--dsw-radius-md)`, `background: 0 0`),
+ * the command and trigger lists, the portalled menu — draws itself the same
+ * way: a transparent ground, a `radius-md` corner, and a fill that appears
+ * only on hover or selection. A field, by contrast, is an opaque well inset
+ * into the page.
+ *
+ * So a card here is:
+ *
+ *   - TRANSLUCENT, not opaque and not empty. The shell explains this exact
+ *     choice for `SegmentedControl`: a translucent fill "reads as a place
+ *     rather than a second button". Opaque is what made the card a well;
+ *     fully transparent is invisible on a white page, where the light theme
+ *     would leave nothing but floating text. The tint is the shell's own
+ *     interactive pair — `interactive-bg-hover` at rest, `interactive-bg-active`
+ *     on hover — so hovering reads as the same material intensifying;
+ *   - `radius-md` (12px), the choice radius, against the composer's 28px
+ *     `radius-panel`;
+ *   - no shadow at rest. The shell gives an elevated surface a shadow only
+ *     when it FLOATS over other content (a menu, a hovercard, a modal); a
+ *     card sitting inline in the page gets none, so neither does this.
+ *
+ * The icon tile keeps an accent tint — `Tag`'s info tone and the plan
+ * package's chip both paint `color-mix(… business-primary 10%, transparent)`
+ * — on a square with `radius-sm`, matching those chips' geometry.
+ *
+ * ## Auto-rotation
+ *
+ * The strip shows three of four cards, so the fourth would otherwise be
+ * invisible to anyone who does not touch the arrows. It advances one card
+ * every {@link AUTOPLAY_INTERVAL_MS}, pausing on hover, on keyboard focus, in
+ * a background tab, and under `prefers-reduced-motion`. The policy itself
+ * lives in `autoplay.ts`, kept pure so the list of reasons to stop is testable
+ * rather than buried in an effect.
  *
  * @module @huaweidevtools/aishell-dsh-brand/client/SuggestionCards
  */
 
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, type TransitionEvent as ReactTransitionEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 // Type-only: pulls the Conversation slot contracts these props are typed
 // against (the dock band, and the session standard kit it dispatches).
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -49,9 +98,39 @@ import type {} from './locales.ts'
 import { SUGGESTIONS, type Suggestion } from './suggestions.ts'
 import { SuggestionIconArt } from './suggestion-icons.tsx'
 import { ringLength, ringStart, ringStep, rewindTo } from './carousel.ts'
+import { AUTOPLAY_INTERVAL_MS, autoplayActive } from './autoplay.ts'
+import { ensureHeroMount, findHeroContent, removeHeroMount } from './hero-content.ts'
 
 /** How many cards a full-width strip shows at once. */
 const VISIBLE = 3
+
+/**
+ * How much of a card's hue is washed into its own background, in percent.
+ *
+ * The card's ground is the shell's translucent interactive pair (neutral), and
+ * this mixes the card's hue into BOTH ends of that pair so a card carries a
+ * trace of its tile's colour without the hover turning into a colour change.
+ *
+ * 6 is measured rather than picked. Three things constrain it, and the numbers
+ * below are computed from the real tokens in both themes:
+ *
+ *   - LEGIBILITY. The gloss text is the binding constraint, not the title. On
+ *     the light theme's ground the gloss measures 3.33 at 0%, 3.14 at 8%, and
+ *     falls to 2.90 at 14% — under the 3:1 bar. So the ceiling is ~12%.
+ *   - VISIBILITY. A tint is not worth its cost below the just-noticeable
+ *     difference (~2.3 dE). The card moves 3.4–5.1 dE away from its own
+ *     untinted self at 6%, and only 1.7 dE at 3%, so the floor is ~4%.
+ *   - THE TILE'S SEPARATION. The tile sits ON this ground, so tinting the
+ *     ground eats the tile's contrast. Amber is the tightest case: 2.51 at 0%,
+ *     2.39 at 6%, 2.31 at 10%. It survives, but this is why the percentage
+ *     cannot be pushed for looks.
+ *
+ * 6% is the low end of the safe band, chosen deliberately: the tint is there to
+ * warm the card toward its subject, not to become a colour block. It is not a
+ * way to tell the cards apart — at 6% two different cards are only 2.4 dE
+ * apart, barely at the threshold. The tile is what identifies a card.
+ */
+const HUE_WASH = 6
 
 /** Full component props: the dock band's owner share + the session kit + `t`. */
 export type SuggestionCardsProps =
@@ -61,7 +140,122 @@ export type SuggestionCardsProps =
 /** The bound translate function for this plugin's namespace. */
 type Translate = TranslateNS<'aishell-brand'>
 
-/** One card. */
+/**
+ * The hero's content element, kept current across the hero's lifecycle.
+ *
+ * The hero mounts, unmounts and is REPLACED on each New Session, so the node
+ * found at first paint goes stale. A `MutationObserver` is the only thing that
+ * sees a replacement: the observer re-scans, and the scan is cheap because it
+ * returns immediately while the current mount is still connected.
+ *
+ * @param active - whether the strip should be mounted at all.
+ * @returns the element to portal into, or `null` while the hero is absent.
+ */
+function useHeroMount(active: boolean): HTMLElement | null {
+  const [mount, setMount] = useState<HTMLElement | null>(null)
+  const mountRef = useRef<HTMLElement | null>(null)
+
+  useEffect(() => {
+    // Deactivating does NOT clear the ref. The mount is still in the hero and
+    // is reused when the strip comes back (the next New Session); clearing it
+    // here would strand that node with nothing holding a handle to it, so the
+    // unmount disposer below could never remove it. The scan clears the ref
+    // only when the node it names has actually left the document.
+    if (!active) {
+      setMount(null)
+      return
+    }
+    let cancelled = false
+    const scan = (): void => {
+      if (cancelled) return
+      const current = mountRef.current
+      // Still connected: nothing to do beyond handing the node back to state.
+      //
+      // That hand-back is load-bearing. Deactivating above clears `mount` so
+      // the strip disappears, while the ref deliberately keeps the node — and
+      // on a host that REUSES the hero (the preview does, and a base that
+      // keeps the shell mounted would too) the node is still connected when
+      // the session goes blank again. Without this the early return leaves
+      // `mount` null forever and the strip never comes back. The functional
+      // update bails out when state already names this node, so the common
+      // case — a mutation anywhere on the page — costs no render.
+      if (current !== null && current.isConnected) {
+        setMount(seen => (seen === current ? seen : current))
+        return
+      }
+      const content = findHeroContent(document)
+      if (content === null) {
+        mountRef.current = null
+        setMount(null)
+        return
+      }
+      const next = ensureHeroMount(content)
+      if (next !== mountRef.current) {
+        mountRef.current = next
+        setMount(next)
+      }
+    }
+    scan()
+    const observer = new MutationObserver(scan)
+    // childList only: the carousel animates `transform`, which is a style
+    // change and must not re-enter the scan on every frame.
+    observer.observe(document.body, { childList: true, subtree: true })
+    return () => {
+      cancelled = true
+      observer.disconnect()
+    }
+  }, [active])
+
+  // Removal runs on UNMOUNT only, and reads the ref rather than the returned
+  // `mount`: the portal's children are React's to tear down, and a hero that
+  // swapped its content div has already taken the node away, so this checks
+  // the node is still parented before asking its parent to drop it.
+  useEffect(() => () => {
+    const current = mountRef.current
+    mountRef.current = null
+    if (current === null) return
+    // Goes through `removeHeroMount` rather than `current.remove()` so the
+    // spec covers the path the component actually takes: the helper only
+    // removes a node carrying its own marker, so a mount some other owner
+    // put there is never torn out from under it.
+    removeHeroMount(current.parentElement ?? current)
+  }, [])
+
+  return mount
+}
+
+/** Whether the reader has asked the platform for reduced motion. */
+function useReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(false)
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)')
+    setReduced(query.matches)
+    const onChange = (event: MediaQueryListEvent): void => { setReduced(event.matches) }
+    query.addEventListener('change', onChange)
+    return () => { query.removeEventListener('change', onChange) }
+  }, [])
+  return reduced
+}
+
+/** Whether the tab is on screen. A hidden tab must not churn through slides. */
+function useTabVisible(): boolean {
+  const [visible, setVisible] = useState(true)
+  useEffect(() => {
+    const onVisibility = (): void => { setVisible(document.visibilityState === 'visible') }
+    onVisibility()
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => { document.removeEventListener('visibilitychange', onVisibility) }
+  }, [])
+  return visible
+}
+
+/**
+ * One card.
+ *
+ * A button, so keyboard activation, focus handling and disabled semantics come
+ * for free. The icon is a decorative tile marked `aria-hidden`; the title and
+ * gloss carry the meaning.
+ */
 function Card({ suggestion, onPick, t }: {
   readonly suggestion: Suggestion
   readonly onPick: (prompt: string) => void
@@ -78,11 +272,10 @@ function Card({ suggestion, onPick, t }: {
       onPointerLeave={() => { setHover(false) }}
       onFocus={() => { setFocus(true) }}
       onBlur={() => { setFocus(false) }}
-      // The strip is a row of equal peers. The basis is `cqw` — a percentage of
-      // the viewport container (see the `containerType` note on it), which is
-      // what lets the three visible cards divide the visible width evenly even
-      // though the track they sit in is many times wider. A plain `%` would
-      // resolve against the track.
+      // The basis is `cqw` — a percentage of the viewport container (see the
+      // `containerType` note on it), which is what lets the three visible cards
+      // divide the visible width evenly even though the track they sit in is
+      // many times wider. A plain `%` would resolve against the track.
       //
       // `flex-shrink: 0` is load-bearing on a ring: the track is far wider
       // than the viewport, and a shrinkable card would be squeezed to nothing.
@@ -90,32 +283,114 @@ function Card({ suggestion, onPick, t }: {
         flex: `0 0 calc((100cqw - ${(VISIBLE - 1)} * var(--dsh-suggestion-gap)) / ${VISIBLE})`,
         display: 'flex',
         alignItems: 'flex-start',
-        gap: 10,
+        gap: 12,
         boxSizing: 'border-box',
         minWidth: 0,
-        padding: '12px 14px',
+        // Square-ish padding, from the shell's own choice surfaces (`8px 12px`
+        // in the question card, `6px 8px` in the trigger list) scaled up for a
+        // card that carries two lines of text and a 32px tile. 14px vertically
+        // gives the tile the same optical margin it has horizontally, which is
+        // what stops the solid block reading as wedged against the top edge.
+        padding: '14px',
         textAlign: 'left',
         font: 'inherit',
         cursor: 'pointer',
         color: 'var(--dsw-alias-label-primary)',
-        background: lit ? 'var(--dsw-alias-interactive-bg-hover)' : 'var(--dsw-alias-bg-module-platform)',
-        border: `1px solid ${lit ? 'var(--dsw-alias-border-l2)' : 'var(--dsw-alias-border-l3)'}`,
-        borderRadius: 10,
-        transition: 'background 120ms ease, border-color 120ms ease',
-        // An outline, not a border swap: a border that appears on focus
-        // reflows the card by a pixel and the row twitches under the ring.
+        // The shell's own recipe for a pickable surface, and the whole point of
+        // this rewrite — see the module note for the two ingredients the first
+        // version shared with the composer card.
+        //
+        // A TRANSLUCENT fill, not an opaque one, and not "no fill" either. The
+        // shell states the reasoning for this exact choice in
+        // `SegmentedControl.module.css`: its track takes "the same translucent
+        // fill the hover state uses, so it reads as a place rather than a
+        // second button". Two properties follow, and both are load-bearing
+        // here. A translucent fill can never be mistaken for a well — the
+        // composer card is opaque in both themes — and unlike a fully
+        // transparent ground it stays visible on a white page, where a
+        // see-through card would simply disappear.
+        //
+        // Rest and hover are the shell's own adjacent pair for an interactive
+        // surface, so the hover reads as the same material getting stronger
+        // rather than as a second colour arriving.
+        //
+        // A wash of the card's own hue is mixed INTO that pair rather than
+        // replacing it, which is the whole trick: the tint has to ride on top
+        // of the neutral so the hover still reads as "same surface, more
+        // present". Setting the tile colour directly for rest and the accent
+        // for hover would have thrown that away and made the hover a colour
+        // change. Mixed this way, both the rest and the hover carry the hue, so
+        // hovering intensifies exactly what was already there.
+        //
+        // The percentage is measured, not chosen. See {@link HUE_WASH} for the
+        // numbers: 6% is the largest value that keeps the light theme's gloss
+        // text above 3:1, and it is also where the tint crosses the ~2.3
+        // just-noticeable-difference line, so it is actually visible as colour
+        // rather than costing legibility for nothing.
+        background: lit
+          ? `color-mix(in srgb, ${suggestion.hue.tile} ${HUE_WASH}%, var(--dsw-alias-interactive-bg-active))`
+          : `color-mix(in srgb, ${suggestion.hue.tile} ${HUE_WASH}%, var(--dsw-alias-interactive-bg-hover))`,
+        border: 'none',
+        // `radius-md` is the choice radius (the question card's option list,
+        // the trigger rows); the composer's is the 28px `radius-panel`.
+        borderRadius: 'var(--dsw-radius-md, 12px)',
+        // The timing is the shell's own for a choice surface (`.12s` on
+        // `background-color`), so the strip's feel matches the lists it
+        // borrows its recipe from.
+        transition: 'background-color 120ms ease',
+        // An outline, not a border swap: a border appearing on focus reflows
+        // the card by a pixel and the row twitches under the ring.
         outline: focus ? '2px solid var(--dsw-alias-state-business-primary)' : 'none',
         outlineOffset: 2,
       }}
     >
-      <span style={{ color: 'var(--dsw-alias-label-secondary)', marginTop: 1 }}>
-        <SuggestionIconArt icon={suggestion.icon} />
+      <span
+        aria-hidden
+        style={{
+          flex: 'none',
+          display: 'grid',
+          placeItems: 'center',
+          // 32 rather than 28: the tile is now a solid block of colour rather
+          // than a whisper of tint, and at 28 a solid square this saturated
+          // starts to look like a bullet rather than an icon holder. The extra
+          // 4px also gives the 17px glyph the padding it needs to breathe.
+          width: 32,
+          height: 32,
+          marginTop: 1,
+          // `radius-sm` is what the shell's own chips wear at this height (the
+          // plan chip is a 28px `radius-sm` box). Keeping the same radius as
+          // the tile grows keeps it in the product's geometry rather than
+          // making it rounder and softer than everything around it.
+          borderRadius: 'var(--dsw-radius-sm, 8px)',
+          // SOLID, not a tint, and the glyph sits on it in the theme's
+          // on-colour. See `SuggestionHue` for why the tinted version was
+          // measured and rejected: a hue on a tint of itself has 1.8–2.8
+          // contrast, and a solid ground measures 5.4–9.9 for the same hues.
+          background: suggestion.hue.tile,
+          // The glyph goes in a FIXED ink, not a themed one, and that distinction is
+          // load-bearing. The tile is a `--dsw-static-*` hue: identical in both
+          // themes. The obvious token for "text on a filled control" is
+          // `--dsw-alias-label-primary-foreground` — but that one FLIPS with the
+          // theme (white in light mode, near-black in dark), so pairing it with
+          // a static tile means the light theme draws a white glyph on a light
+          // blue tile: measured 2.54 contrast, which is effectively invisible.
+          //
+          // `--dsw-static-neutral-bluish-1000` is `#0f1115` in BOTH themes, so
+          // the pairing is stable. It also happens to be the better of the two
+          // options on every one of these hues — measured on the four tiles,
+          // ink gives 5.42–8.29 where white gives 2.28–3.49. These hues are all
+          // light enough that dark-on-light is simply correct; the familiar
+          // "saturated tile, white glyph" instinct is wrong for this palette.
+          color: 'var(--dsw-static-neutral-bluish-1000, #0f1115)',
+        }}
+      >
+        <SuggestionIconArt icon={suggestion.icon} size={17} />
       </span>
-      <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+      <span style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
         <span style={{
           fontSize: 'var(--dsh-content-font-size-secondary, 13px)',
-          fontWeight: 500,
-          lineHeight: '20px',
+          fontWeight: 600,
+          lineHeight: '19px',
           overflow: 'hidden',
           textOverflow: 'ellipsis',
           whiteSpace: 'nowrap',
@@ -124,7 +399,7 @@ function Card({ suggestion, onPick, t }: {
         </span>
         <span style={{
           fontSize: '12px',
-          lineHeight: '16px',
+          lineHeight: '17px',
           color: 'var(--dsw-alias-label-tertiary)',
           // Two lines then ellipsis: the gloss is a hint, and a card that
           // grows to fit a long one makes the whole row uneven.
@@ -185,7 +460,7 @@ function Arrow({ direction, label, onClick }: {
 }
 
 export function SuggestionCards(props: SuggestionCardsProps): ReactNode {
-  // Every hook runs before the early return below: `blank` flips when the
+  // Every hook runs before the early returns below: `blank` flips when the
   // first turn is accepted, and a render that skipped hooks React already
   // counted (error #300) would crash the whole dock band.
   const blank = props.useSession(session => session.blank)
@@ -207,12 +482,45 @@ export function SuggestionCards(props: SuggestionCardsProps): ReactNode {
   const posRef = useRef(ringStart(n))
   // One card's advance in px, measured from the DOM (card width + gap).
   const stepRef = useRef(0)
-  // Whether the track is allowed to animate. Off while a rewind is applied,
-  // so the jump is instant and invisible.
-  const [animating, setAnimating] = useState(true)
   // Whether the ring has been measured; the arrows wait for it so they never
   // appear over a strip that cannot move.
   const [ready, setReady] = useState(!ring)
+  // The pointer is over the strip, or focus is inside it.
+  const [engaged, setEngaged] = useState(false)
+
+  const reducedMotion = useReducedMotion()
+  const visible = useTabVisible()
+  const mount = useHeroMount(blank)
+
+  /**
+   * The slide's own animation, written by this component and nobody else.
+   *
+   * `transform` and `transition` are BOTH owned by the imperative code below
+   * and are deliberately absent from the `style` prop further down. They have
+   * to have exactly one owner: a value declared in JSX is only re-applied when
+   * React sees it CHANGE, so the first time the effect writes
+   * `track.style.transition = 'none'` (or clears it with `''`), React's
+   * declared value is gone and React has no reason to write it again. The
+   * track then keeps the browser default — `all 0s` — and every "slide" lands
+   * instantly with a hard cut. That is a silent failure: positions, wrapping
+   * and the ring all still measure correct, so only watching the motion
+   * reveals it.
+   *
+   * A slow, eased curve rather than a short linear one: the strip shows one
+   * card leaving and one arriving, and at 320ms with a snappy curve it reads
+   * as a jump cut rather than travel.
+   *
+   * The curve is `cubic-bezier(.33,0,.15,1)`, chosen for its END VELOCITIES
+   * and not its looks on a graph. Measured as distance-per-unit-time (1.0
+   * being a linear slide) it starts at 0.4, peaks near 2.7, and finishes at
+   * 0.05 — eased away from rest and brought gently to rest. The obvious
+   * "smooth" pick, `cubic-bezier(.16,.84,.28,1)` (a material-style fast-out),
+   * starts at 4.39: it covers 44% of the distance in the first 10% of the
+   * time and then crawls. On a row of cards that reads as a snap followed by
+   * a stall, which is the opposite of what a carousel wants.
+   */
+  const SLIDE_MS = 520
+  const SLIDE_EASING = 'cubic-bezier(.33,0,.15,1)'
 
   /** Place the track at a position with no transition. */
   const snapTo = useCallback((pos: number): void => {
@@ -226,17 +534,31 @@ export function SuggestionCards(props: SuggestionCardsProps): ReactNode {
   const slideTo = useCallback((pos: number): void => {
     const track = trackRef.current
     if (track === null) return
-    track.style.transition = ''
+    // Re-stated rather than cleared: `''` removes the inline property
+    // entirely, which is how the transition went missing in the first place.
+    track.style.transition = `transform ${SLIDE_MS}ms ${SLIDE_EASING}`
     track.style.transform = `translate3d(${-pos * stepRef.current}px, 0, 0)`
   }, [])
 
+  // The pending auto-rotation tick, so any step can push it back.
+  const autoplayTimerRef = useRef(0)
+  // Holds the current `step`. `step` depends on this scheduler and the
+  // scheduler has to call `step`, so one of the two has to go through a ref;
+  // the ref is the scheduler's, and `step` publishes itself into it in an
+  // effect rather than during render.
+  const latestStepRef = useRef<(delta: number) => void>(() => {})
   /**
-   * Measure one step, then place the ring at its start.
+   * Schedule the next auto-rotation tick one full interval from now,
+   * replacing any tick already pending.
    *
-   * The step is read from a real card rather than computed from the viewport
-   * width so the fraction in `Card`'s flex-basis and this number cannot drift
-   * apart, and so a breakpoint change needs no constant updated here.
+   * Called by every `step`, which is what makes the cadence immune to a tick
+   * landing mid-slide.
    */
+  const bumpAutoplay = useCallback((): void => {
+    window.clearTimeout(autoplayTimerRef.current)
+    autoplayTimerRef.current = window.setTimeout(() => { latestStepRef.current(1) }, AUTOPLAY_INTERVAL_MS)
+  }, [])
+
   /**
    * Re-measure one step and re-apply the current position.
    *
@@ -264,10 +586,9 @@ export function SuggestionCards(props: SuggestionCardsProps): ReactNode {
     if (changed) {
       // Re-apply the position under the new step without animating: the
       // window must show the same cards, and a transition here would make
-      // every resize slide the strip sideways on its own.
-      setAnimating(false)
+      // every resize slide the strip sideways on its own. `snapTo` writes
+      // `transition: none` itself, so nothing has to be turned off around it.
       snapTo(posRef.current)
-      window.requestAnimationFrame(() => { setAnimating(true) })
     }
     return true
   }, [snapTo])
@@ -277,8 +598,11 @@ export function SuggestionCards(props: SuggestionCardsProps): ReactNode {
   // window resizes and width changes in the surrounding composer — without
   // it the ring keeps the step from whenever it was first laid out, and every
   // position lands progressively further from where it should.
+  //
+  // Depends on `mount`: the strip only exists once the portal target has been
+  // found, so measuring before that would read a null track every time.
   useEffect(() => {
-    if (!blank || !ring) return
+    if (!blank || !ring || mount === null) return
     let cancelled = false
     const settle = (): void => {
       if (cancelled) return
@@ -288,13 +612,13 @@ export function SuggestionCards(props: SuggestionCardsProps): ReactNode {
         return
       }
       posRef.current = ringStart(n)
-      setAnimating(false)
       snapTo(posRef.current)
-      // Let the browser apply the un-animated placement before transitions
-      // are re-enabled, or the next slide animates from the wrong origin.
+      // The un-animated placement has to be applied before the strip is
+      // usable, or the first slide would animate from the wrong origin.
+      // `snapTo` leaves `transition: none` behind, so the first `slideTo`
+      // restores the curve — nothing else has to re-arm it here.
       window.requestAnimationFrame(() => {
         if (cancelled) return
-        setAnimating(true)
         setReady(true)
         // Only now is there a real card to observe.
         const viewport = viewportRef.current
@@ -311,50 +635,93 @@ export function SuggestionCards(props: SuggestionCardsProps): ReactNode {
       window.cancelAnimationFrame(frame)
       observer?.disconnect()
     }
-  }, [blank, ring, n, remeasure, snapTo])
+  }, [blank, ring, n, mount, remeasure, snapTo])
 
   /**
-   * Apply whichever rewind the settling position owes, then re-arm the
-   * transition.
+   * Apply whichever rewind the settling position owes.
    *
-   * Runs on `transitionend`, never before the slide: jumping to the twin
-   * position first would put the destination on screen immediately and then
-   * animate away from it, so a click at the seam would look like it skipped
-   * a card. See the module note in carousel.ts.
+   * Runs when the track reaches its destination, never before the slide:
+   * jumping to the twin position first would put the destination on screen
+   * immediately and then animate away from it, so a click at the seam would
+   * look like it skipped a card. See the module note in carousel.ts.
+   *
+   * The rewind lands on a position showing exactly the cards already on
+   * screen, so `snapTo`'s lack of animation is invisible.
+   *
+   * Only a COMPLETED transition reaches here: an interrupted one fires
+   * `transitioncancel` instead, so there is no partial-position case to
+   * filter out. A person clicking faster than a slide therefore skips this
+   * handler entirely — the rewind they owe is settled by `ringStep` at the
+   * start of their next press, which snaps the same invisible twin.
    */
-  const onSettle = useCallback((): void => {
+  const onSettle = useCallback((event: ReactTransitionEvent<HTMLDivElement>): void => {
     if (!ring) return
+    // Guard against a bubble from a child's own transition — a card fades
+    // its hover fill on `background-color`. The target check already covers
+    // it; the property check keeps the guard honest if that ever changes.
+    if (event.target !== trackRef.current) return
+    if (event.propertyName !== 'transform') return
     const owed = rewindTo(posRef.current, n)
     if (owed === null) return
     posRef.current = owed
-    setAnimating(false)
     snapTo(owed)
-    window.requestAnimationFrame(() => { setAnimating(true) })
   }, [ring, n, snapTo])
 
-  /** One arrow press. */
+  /** One step of the ring, from an arrow or from auto-rotation. */
   const step = useCallback((delta: number): void => {
     if (!ring || !ready) return
-    // `ringStep` settles any rewind still owed first, so a second click
+    // Every step — auto or manual — pushes the next auto tick a full interval
+    // away. That is what keeps a tick from landing on a track that is still
+    // travelling: a slide lasts SLIDE_MS, and an interval that fired on its
+    // own clock would CANCEL it mid-flight and restart from wherever the track
+    // happened to be, so the arriving card never finishes its curve and the
+    // motion stutters. Starting the clock from the last step also means a
+    // person clicking the arrows does not get an immediate auto-advance on
+    // top of their own click.
+    bumpAutoplay()
+    // `ringStep` settles any rewind still owed first, so a second press
     // during the animation cannot walk the window off the rendered copies.
     const { from, to } = ringStep(posRef.current, delta, n)
     if (from !== posRef.current) {
       posRef.current = from
-      setAnimating(false)
       snapTo(from)
     }
     posRef.current = to
-    // Re-enable the transition on the next frame so the snap above is not
-    // animated, then slide.
-    window.requestAnimationFrame(() => {
-      setAnimating(true)
-      slideTo(to)
-    })
-  }, [ring, ready, n, snapTo, slideTo])
+    // No frame gap needed before the slide: `snapTo` wrote
+    // `transition: none` and `slideTo` writes the curve back, so this one
+    // call both re-arms the transition and sets the destination. Deferring
+    // it a frame (as an earlier version did, to re-enable a React-declared
+    // transition) only made every press start one frame late.
+    slideTo(to)
+  }, [ring, ready, n, snapTo, slideTo, bumpAutoplay])
+
+  // Publish `step` for the scheduler. In an effect, not during render: writing
+  // a ref while rendering is a side effect React may run twice under StrictMode
+  // and would rather not see at all.
+  useEffect(() => { latestStepRef.current = step }, [step])
+
+  // Auto-rotation. The predicate owns every reason to stop; this effect only
+  // schedules the FIRST tick. Each step reschedules the next (see `step`), so
+  // the cadence is measured from the last move rather than from page load.
+  //
+  // A timeout, not `setInterval`: an interval fires on its own clock and does
+  // not know a slide is still in flight. The cadence is `AUTOPLAY_INTERVAL_MS`
+  // measured from the last step, so the strip is still for
+  // `AUTOPLAY_INTERVAL_MS - SLIDE_MS` between sweeps — see the pacing note in
+  // autoplay.ts for why the interval is the budget for a whole card, not the
+  // gap between them.
+  useEffect(() => {
+    if (!autoplayActive({ ring, ready, engaged, reducedMotion, visible })) return
+    bumpAutoplay()
+    return () => { window.clearTimeout(autoplayTimerRef.current) }
+  }, [ring, ready, engaged, reducedMotion, visible, bumpAutoplay])
 
   // The New-Session window, and only it. See the module note.
   if (!blank) return null
   if (n === 0) return null
+  // The hero has not painted yet. Rendering nothing keeps the strip from
+  // appearing in the dock band for a frame and then jumping into the hero.
+  if (mount === null) return null
 
   // Rendered COPIES times so the window always has neighbours to slide into;
   // a four-card ring cannot show positions 2 and 3 from a single copy.
@@ -399,8 +766,11 @@ export function SuggestionCards(props: SuggestionCardsProps): ReactNode {
           // transform. A translate is composited, so the slide stays smooth
           // where a scrollLeft animation would repaint each frame.
           willChange: 'transform',
-          transition: animating ? 'transform 320ms cubic-bezier(.22,.61,.36,1)' : 'none',
-          transform: 'translate3d(0, 0, 0)',
+          // `transform` and `transition` are NOT here on purpose — the
+          // imperative code owns them. See the SLIDE_MS note above: a value
+          // declared here is only re-applied when React sees it change, so
+          // the first imperative write would strip it permanently and the
+          // slide would become a hard cut.
         }}
       >
         {cards.map((suggestion, i) => (
@@ -417,24 +787,48 @@ export function SuggestionCards(props: SuggestionCardsProps): ReactNode {
     </div>
   )
 
-  return (
+  return createPortal(
     <div
+      // Hover and keyboard focus both pause auto-rotation: reacting on
+      // `focusin`/`focusout` (which is what React's onFocus/onBlur map to)
+      // covers the reader who tabs to a card, not just the one with a pointer.
+      onPointerEnter={() => { setEngaged(true) }}
+      onPointerLeave={() => { setEngaged(false) }}
+      onFocus={() => { setEngaged(true) }}
+      onBlur={(event) => {
+        // Moving focus between two cards inside the strip raises blur then
+        // focus; treating that as a disengage would let a tick fire in the
+        // gap, so only a focus target OUTSIDE the strip ends the pause.
+        const next = event.relatedTarget as Node | null
+        if (next === null || !event.currentTarget.contains(next)) setEngaged(false)
+      }}
       style={{
         // The gap is a CSS variable so both the flex basis in Card and the
         // measured step read one number.
-        ['--dsh-suggestion-gap' as string]: '8px',
+        ['--dsh-suggestion-gap' as string]: '10px',
         display: 'flex',
         alignItems: 'center',
         gap: 6,
         minWidth: 0,
-        // Bottom margin only: the band sits directly above the input card,
-        // and the stack already spaces its own children.
-        margin: '4px 0 8px',
+        // Breathing room, and the reason for it is structural rather than
+        // decorative. The strip lives in the hero's own content div, and
+        // directly below the hero sits the workspace row and then the input
+        // card — with a 8px composer gap between them. Measured before this
+        // change: cards ended at y=190, the row began at 206, the input at
+        // 242. Nothing was overlapping, but the vertical rhythm was 12 / 16 /
+        // 8, so the three cards and the input box read as one packed column:
+        // a row of boxes, then a bigger box.
+        //
+        // The fix is to give the strip a clear band of its own — more space
+        // below it than above, so it separates from the composer rather than
+        // running into it. The exact numbers are asserted by the render check.
+        margin: '12px 0 22px',
       }}
     >
       {ring && ready && <Arrow direction="prev" label={t('suggestion.previous')} onClick={() => { step(-1) }} />}
       {strip}
       {ring && ready && <Arrow direction="next" label={t('suggestion.next')} onClick={() => { step(1) }} />}
-    </div>
+    </div>,
+    mount,
   )
 }

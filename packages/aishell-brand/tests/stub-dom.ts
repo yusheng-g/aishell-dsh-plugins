@@ -58,6 +58,7 @@ declare class ElementStub {
   className: string
   nodeType: number
   parentElement: ElementStub | null
+  ownerDocument: Document | null
   readonly dataset: Record<string, string>
   readonly classList: {
     add: (name: string) => void
@@ -98,6 +99,15 @@ const ElementClass = class {
   className = ''
   readonly nodeType = NODE_ELEMENT
   parentElement: ElementStub | null = null
+  /**
+   * The document this element belongs to, as the DOM provides.
+   *
+   * Set by `DocumentClass.createElement`/`appendChild` (see `adopt`), or by a
+   * spec constructing a subtree directly. Without it a module that creates a
+   * child element — `content.ownerDocument.createElement(...)`, which is how
+   * a detached-safe module must do it — cannot run against this stub at all.
+   */
+  ownerDocument: Document | null = null
   /** Event type → handlers, so `removeEventListener` can actually remove. */
   readonly listeners = new Map<string, Array<() => void>>()
   /** Inline style; `cssText` is the only member the modules here touch. */
@@ -187,6 +197,7 @@ const ElementClass = class {
     if (child instanceof ElementClass || child instanceof TextClass) {
       ;(child as unknown as AnyNode).parentElement = this as unknown as ElementStub
     }
+    adopt(child, this.ownerDocument)
     return child
   }
 
@@ -252,6 +263,23 @@ const ElementClass = class {
 /** `data-foo-bar` for a `dataset.fooBar` key, as the DOM maps it. */
 function camelToData(key: string): string {
   return `data-${key.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`
+}
+
+/**
+ * Give a subtree its document, as the DOM does on insertion.
+ *
+ * Recursive because a module may create a wrapper and fill it before
+ * appending: by the time the append happens the children exist and must
+ * inherit the same document, or a later `ownerDocument.createElement` inside
+ * them would find nothing.
+ */
+function adopt(node: Node, doc: Document | null): void {
+  if (doc === null) return
+  if (node instanceof ElementClass || node instanceof TextClass) {
+    ;(node as unknown as { ownerDocument: Document | null }).ownerDocument = doc
+  }
+  const children = (node as unknown as { childNodes?: Node[] }).childNodes
+  if (children !== undefined) for (const child of children) adopt(child, doc)
 }
 
 /**
@@ -321,8 +349,16 @@ const DocumentClass = class {
   constructor() {
     this.head = new ElementClass('head') as unknown as ElementStub
     this.body = new ElementClass('body') as unknown as ElementStub
+    // The document owns its own head/body; children appended below inherit
+    // this through adopt().
+    ;(this.head as unknown as { ownerDocument: Document | null }).ownerDocument = this as unknown as Document
+    ;(this.body as unknown as { ownerDocument: Document | null }).ownerDocument = this as unknown as Document
   }
-  createElement(tagName: string): ElementStub { return new ElementClass(tagName) as unknown as ElementStub }
+  createElement(tagName: string): ElementStub {
+    const element = new ElementClass(tagName) as unknown as ElementStub
+    ;(element as unknown as { ownerDocument: Document | null }).ownerDocument = this as unknown as Document
+    return element
+  }
   createTextNode(data: string): Text { return new TextClass(data) as unknown as Text }
   createTreeWalker(root: Node, whatToShow: number): { nextNode(): Node | null } {
     const texts: Node[] = []

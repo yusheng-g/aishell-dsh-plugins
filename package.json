@@ -20,7 +20,8 @@
     "publish": "pnpm -r publish --publish-branch main",
     "bump:version": "node scripts/bump-version.mjs",
     "render:check": "node scripts/render-check/run.mjs",
-    "render:check:open": "node scripts/render-check/run.mjs --keep-open"
+    "render:check:open": "node scripts/render-check/run.mjs --keep-open",
+    "render:preview": "node scripts/render-check/preview.mjs"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "^4.0.4",

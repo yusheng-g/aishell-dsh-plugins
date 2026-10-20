@@ -31,7 +31,7 @@
  * accepts the draft. Those need a running host.
  */
 
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, copyFileSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -109,10 +109,28 @@ async function main() {
     return 1
   }
 
-  // Stage the page next to a copy of the bundle the page can fetch.
+  // Stage the page next to a copy of the bundle the page can fetch. The
+  // preview is staged the same way so `preview.html` in the work dir is always
+  // the page built against THIS bundle, never a stale copy someone saved.
   mkdirSync(WORK, { recursive: true })
   copyFileSync(join(HERE, 'index.html'), join(WORK, 'index.html'))
+  copyFileSync(join(HERE, 'preview.html'), join(WORK, 'preview.html'))
   copyFileSync(BUNDLE, join(WORK, 'bundle.js'))
+
+  // The shell's own theme CSS, staged beside the pages that link it. Both
+  // pages paint the real palette rather than a hand-copied subset, so a token
+  // the shell defines cannot go missing here and quietly change what the
+  // assertions measure. Regenerated every run: it costs milliseconds and a
+  // stale copy would defeat the point.
+  const themeCss = spawnSync(process.execPath, [join(HERE, 'theme-css.mjs')], {
+    cwd: REPO,
+    stdio: ['ignore', 'ignore', 'pipe'],
+  })
+  if (themeCss.status !== 0) {
+    // Not fatal: the pages still load, and the assertions that depend on the
+    // real palette will fail loudly rather than silently measure a lookalike.
+    console.error(`render-check: could not regenerate theme.css — ${themeCss.stderr?.toString().trim()}`)
+  }
 
   const port = 9411
   const chrome = spawn(chromeBin, [
