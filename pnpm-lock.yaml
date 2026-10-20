@@ -221,8 +221,8 @@ importers:
         specifier: workspace:*
         version: link:../credentials-store
       '@huaweidevtools/mcp-huaweicloud-ops-deploy':
-        specifier: 0.0.4
-        version: 0.0.4(hono@4.13.13)
+        specifier: 0.0.5
+        version: 0.0.5(hono@4.13.13)
       '@modelcontextprotocol/client':
         specifier: 2.0.0
         version: 2.0.0
@@ -2205,8 +2205,8 @@ packages:
     peerDependencies:
       hono: ^4
 
-  '@huaweidevtools/mcp-huaweicloud-ops-deploy@0.0.4':
-    resolution: {integrity: sha512-WIfrQJfnAYLjseR515nZpo52AW6pO+xZIC4bFlJgPMAPpmT/hkfW+EezFN3JCbrAjmMrSjX1/qX3XhQJxMbhww==}
+  '@huaweidevtools/mcp-huaweicloud-ops-deploy@0.0.5':
+    resolution: {integrity: sha512-+4eChwZXQFw+NCytkhudg9Plu5b05cdamsiuuhOS/esAARZHj51XtA08q2BhGXdqsZHwhx+tjBxnMiLuEB91sA==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -6568,7 +6568,7 @@ snapshots:
     dependencies:
       hono: 4.13.13
 
-  '@huaweidevtools/mcp-huaweicloud-ops-deploy@0.0.4(hono@4.13.13)':
+  '@huaweidevtools/mcp-huaweicloud-ops-deploy@0.0.5(hono@4.13.13)':
     dependencies:
       '@modelcontextprotocol/node': 2.0.0(@modelcontextprotocol/server@2.3.1)(hono@4.13.13)
       '@modelcontextprotocol/server': 2.3.1
