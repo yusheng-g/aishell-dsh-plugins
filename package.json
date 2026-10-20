@@ -18,7 +18,9 @@
     "lint": "oxlint packages",
     "check:packages": "node scripts/check-packages.mjs",
     "publish": "pnpm -r publish --publish-branch main",
-    "bump:version": "node scripts/bump-version.mjs"
+    "bump:version": "node scripts/bump-version.mjs",
+    "render:check": "node scripts/render-check/run.mjs",
+    "render:check:open": "node scripts/render-check/run.mjs --keep-open"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "^4.0.4",

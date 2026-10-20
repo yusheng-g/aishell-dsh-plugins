@@ -10,3 +10,5 @@ dist/
 coverage/
 .coverage-times.json
 packed/
+
+.render-check/

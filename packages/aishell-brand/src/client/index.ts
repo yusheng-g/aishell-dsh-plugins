@@ -12,6 +12,8 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+// Type-only: pulls the locale plugin's Context merge (ctx.locale).
+import type {} from '@deepseek-ai/dsh-client-locale/client'
 import {
   AishellBrandMark,
   AishellBrandName,
@@ -20,15 +22,25 @@ import {
   installHeroPatchCss,
   installPoweredBy,
 } from './Brand.tsx'
+import { SuggestionCards } from './SuggestionCards.tsx'
+import { NS, zh, en } from './locales.ts'
 import { installTitleShadow } from './title-shadow.ts'
 import { installFaviconShadow } from './favicon-shadow.ts'
 import { installRunningMarkShadow } from './running-mark-shadow.ts'
 import { installRunningTextShadow } from './running-text-shadow.ts'
 
-/** Required service: the UI slot registry. */
-export const inject = ['slots']
+/** Required services: the UI slot registry and the locale registry. */
+export const inject = ['slots', 'locale']
 
 export function apply(ctx: ClientContext): void {
+  // The suggestion cards are the only user-readable text this plugin owns,
+  // and they must speak the reader's language — an English reader given a
+  // Chinese prompt starts a Chinese conversation. Registered as its own
+  // namespace: a namespace's texts have one owner, and `aishell` is taken by
+  // the credentials plugin (a duplicate (ns, locale) registration throws).
+  // The effect disposer makes an unload remove the dictionaries again.
+  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'aishell-brand: dictionaries')
+
   // priority: -1 shadows the official brand (priority 0, lower renders).
   ctx.slots.inject('sidebar.brand.mark', () =>
     ctx.slots.register({ name: 'sidebar.brand.mark', priority: -1 }, AishellBrandMark))
@@ -36,6 +48,21 @@ export function apply(ctx: ClientContext): void {
     ctx.slots.register({ name: 'sidebar.brand.name', priority: -1 }, AishellBrandName))
   ctx.slots.inject('conversation.hero.brand.mark', () =>
     ctx.slots.register({ name: 'conversation.hero.brand.mark', priority: -1 }, AishellHeroBrandMark))
+  // Example-prompt cards on the New-Session page, in the band between the
+  // hero workspace row and the input card. A `list` entry composes beside
+  // whatever else occupies that band (the credentials chip does) instead of
+  // competing for one of the hero row's `single` seats, which official
+  // occupants already hold. The component gates itself on `session.blank`,
+  // so the strip disappears once the first message is sent.
+  ctx.slots.inject('conversation.input.dock', () =>
+    ctx.slots.register({
+      name: 'conversation.input.dock',
+      id: 'aishell-suggestions',
+      order: 20,
+      // Declaring the namespace is what supplies the `t` seat the component
+      // reads; without it the cards would render blank keys.
+      locale: NS,
+    }, SuggestionCards))
   // The three brand residues below live in the digest-protected dsh tree
   // with no slot to occupy, so each is shadowed at runtime instead. Every
   // install returns a disposer and ctx.effect runs it when the plugin goes

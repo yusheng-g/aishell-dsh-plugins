@@ -1,0 +1,284 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>suggestion cards render check</title>
+<script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+<style>
+  /* The subset of DSH theme tokens the component reads. Values are the light
+     theme's; the component must not depend on exact colours, only on the
+     tokens existing. */
+  :root {
+    --dsw-alias-bg-base: #fff;
+    --dsw-alias-bg-module-platform: #f7f7f8;
+    --dsw-alias-label-primary: #1a1a1a;
+    --dsw-alias-label-secondary: #555;
+    --dsw-alias-label-tertiary: #888;
+    --dsw-alias-border-l2: #d0d0d0;
+    --dsw-alias-border-l3: #e5e5e5;
+    --dsw-alias-interactive-bg-hover: #ececef;
+    --dsw-alias-state-business-primary: #2a6df4;
+  }
+  body { margin: 0; font-family: system-ui, sans-serif; }
+  #root { width: 720px; padding: 24px; }
+  /* Mimic the composer stack the dock band lives in. */
+  .stack { display: flex; flex-direction: column; gap: 8px; }
+  .fakeHeroRow { display: flex; align-items: center; height: 28px; padding: 0 20px; }
+  .fakeInput { height: 72px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 12px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+window.__ERR__='';
+window.addEventListener('error', e => { window.__ERR__ += (e.message||'') + ' @ ' + (e.filename||'') + ':' + (e.lineno||'') + '; ' });
+window.addEventListener('unhandledrejection', e => { window.__ERR__ += 'rejection: ' + (e.reason && e.reason.message || e.reason) + '; ' });
+// Capture the bundle's factory.
+let captured = null
+window.__ModuleLoader__ = { load(spec) { captured = spec } }
+</script>
+<script src="./bundle.js"></script>
+<script>
+(async () => {
+  const results = []
+  const record = (name, ok, detail) => results.push({ name, ok, detail })
+
+  const requireShim = (name) => {
+    if (name === 'react') return window.React
+    if (name === 'react/jsx-runtime') {
+      // The bundle imports jsx/jsxs from the automatic runtime.
+      const R = window.React
+      const jsx = (type, props, key) => {
+        const { children, ...rest } = props || {}
+        return R.createElement(type, key === undefined ? rest : { ...rest, key }, children)
+      }
+      return { jsx, jsxs: jsx, Fragment: R.Fragment }
+    }
+    throw new Error('unexpected external: ' + name)
+  }
+
+  if (!captured) { document.title = 'FAIL: bundle did not load';
+    window.__RESULTS__ = [{name:'bundle loads', ok:false, detail:'no load() call'}]; return }
+
+  const exportsObj = captured.factory(requireShim)
+  record('bundle exports apply()', typeof exportsObj.apply === 'function', typeof exportsObj.apply)
+
+  // Mount the component with stub slot props. The component only needs
+  // useSession, inputActions.setDraft, and useInput-free rendering.
+  // Reach the component through the slot registration apply() performs.
+  let registered = null
+  let dicts = null
+  const ctx = {
+    slots: {
+      inject: (name, fn) => { fn() },
+      register: (opts, Comp) => { registered = { opts, Comp }; return () => {} },
+    },
+    locale: { register: (_ns, d) => { dicts = d; return () => {} } },
+    effect: (fn) => { fn(); return () => {} },
+  }
+  try {
+    exportsObj.apply(ctx)
+  } catch (e) {
+    record('apply() runs on a stub ctx', false, String(e))
+  }
+  record('registers into conversation.input.dock',
+    registered?.opts?.name === 'conversation.input.dock', registered?.opts?.name)
+  record('registers with a stable id', registered?.opts?.id === 'aishell-suggestions', registered?.opts?.id)
+  record('declares a locale namespace on the entry',
+    registered?.opts?.locale === 'aishell-brand', registered?.opts?.locale)
+  record('registers both dictionaries', dicts !== null && Object.keys(dicts).length === 2,
+    dicts ? Object.keys(dicts).join('+') : 'none')
+
+  const Comp = registered?.Comp
+  if (!Comp) { window.__RESULTS__ = results; return }
+
+  // Render with blank=true: the New-Session state.
+  const root = ReactDOM.createRoot(document.getElementById('root'))
+  const draftWrites = []
+  let submitCount = 0
+  // The component reads its copy through `t`. Drive it with the zh dictionary
+  // so the assertions can name the strings they expect.
+  const has = (_src, lang, key) => Object.prototype.hasOwnProperty.call(dicts?.[lang] ?? {}, key)
+
+  // Dictionary parity: both locales must carry exactly the same keys, and no
+  // value may be blank. A key present in zh but missing from en renders the
+  // literal key to an English reader, which is the failure this whole
+  // namespace exists to prevent.
+  {
+    const zk = Object.keys(dicts?.zh ?? {}).sort()
+    const ek = Object.keys(dicts?.en ?? {}).sort()
+    record('both dictionaries carry the same keys',
+      JSON.stringify(zk) === JSON.stringify(ek),
+      `zh=${zk.length} en=${ek.length}` + (JSON.stringify(zk) === JSON.stringify(ek) ? '' : ` missing in en: ${zk.filter(k => !ek.includes(k)).join(',')} extra in en: ${ek.filter(k => !zk.includes(k)).join(',')}`))
+    const blank = [...zk, ...ek].filter(k => !(dicts.zh[k] ?? '').trim() || !(dicts.en[k] ?? '').trim())
+    record('no dictionary value is blank', blank.length === 0, blank.join(',') || 'none')
+    // Every card's three keys must resolve in both locales.
+    // Every card must carry all three keys in both locales. The card ids are
+    // read off the dictionary itself (each title key names its card), so this
+    // needs no reach into the bundle's internals.
+    const ids = [...new Set(zk.map(k => k.match(/^suggestion\.([a-z-]+)\.title$/)?.[1]).filter(Boolean))]
+    const missing = []
+    for (const id of ids) {
+      for (const suffix of ['title', 'gloss', 'prompt']) {
+        for (const lang of ['zh', 'en']) {
+          if (!has(null, lang, `suggestion.${id}.${suffix}`)) missing.push(`${lang}:${id}.${suffix}`)
+        }
+      }
+    }
+    record('every card carries title+gloss+prompt in both locales',
+      missing.length === 0 && ids.length === 4,
+      `${ids.length} cards` + (missing.length ? `, missing ${missing.join(',')}` : ''))
+  }
+  const props = {
+    t: (key) => (dicts?.zh ?? {})[key] ?? key,
+    useSession: (sel) => sel({ blank: true }),
+    useInput: (sel) => sel({ draft: '', phase: 'plain', attachmentIds: [] }),
+    inputActions: {
+      setDraft: (t) => { draftWrites.push(t) },
+      submit: () => { submitCount++ },
+    },
+  }
+  root.render(React.createElement('div', { className: 'stack' },
+    React.createElement('div', { className: 'fakeHeroRow' }, 'hero row'),
+    React.createElement(Comp, props),
+    React.createElement('div', { className: 'fakeInput' })
+  ))
+  await new Promise(r => setTimeout(r, 300))
+
+  const strip = document.querySelector('[data-aishell-suggestions]')
+  record('strip renders when blank', strip !== null, strip ? 'present' : 'absent')
+  if (strip) {
+    const n = strip.getAttribute('data-aishell-suggestions')
+    record('strip reports 4 suggestions', n === '4', n)
+
+
+    // Ring: 4 cards rendered COPIES=3 times = 12 card nodes.
+    const allCards = strip.querySelectorAll('button')
+    record('renders 3 copies of the cards (ring)', allCards.length === 12,
+      String(allCards.length))
+
+    // The viewport clips; the track is wider than it.
+    const track = document.querySelector('[data-aishell-suggestion-track]')
+    record('track is marked as a ring', track?.getAttribute('data-aishell-suggestion-track') === 'ring',
+      track?.getAttribute('data-aishell-suggestion-track'))
+    // The viewport CLIPS: the track is far wider than it (that is what a
+    // ring needs — twelve cards to slide through three slots), and
+    // `overflow: hidden` is what keeps the excess off screen. Asserting
+    // scrollWidth <= clientWidth would be asserting the ring has nothing to
+    // slide, which is the opposite of the feature.
+    const clip = getComputedStyle(strip).overflow
+    record('viewport clips the over-wide track', clip === 'hidden' || clip === 'hidden hidden',
+      `overflow=${clip}, track=${track?.getBoundingClientRect().width?.toFixed(0)} viewport=${strip.clientWidth}`)
+    record('the track is wider than the viewport (a ring needs room)',
+      (track?.getBoundingClientRect().width ?? 0) > strip.clientWidth * 2,
+      `track=${track?.getBoundingClientRect().width?.toFixed(0)} viewport=${strip.clientWidth}`)
+
+    // Three cards visible, each a third of the viewport.
+    const visible = [...allCards].filter(c => {
+      const r = c.getBoundingClientRect(), v = strip.getBoundingClientRect()
+      return r.left >= v.left - 1 && r.right <= v.right + 1
+    })
+    record('exactly 3 cards fit the viewport', visible.length === 3, String(visible.length))
+    if (visible.length) {
+      const vw = strip.getBoundingClientRect().width
+      const expected = (vw - 2 * 8) / 3
+      const w = visible[0].getBoundingClientRect().width
+      record('card width is one third of the viewport', Math.abs(w - expected) < 2,
+        `card=${w.toFixed(1)} expected=${expected.toFixed(1)}`)
+      const widths = visible.map(c => c.getBoundingClientRect().width)
+      record('visible cards equal width', Math.max(...widths) - Math.min(...widths) < 0.5,
+        widths.map(x => x.toFixed(1)).join(','))
+    }
+
+    const arrows = document.querySelectorAll('button[aria-label="上一个示例"], button[aria-label="下一个示例"]')
+    record('both arrows render', arrows.length === 2, String(arrows.length))
+
+    // Read which titles are on screen, left to right.
+    const shown = () => [...allCards]
+      .filter(c => { const r = c.getBoundingClientRect(), v = strip.getBoundingClientRect()
+        return r.left >= v.left - 1 && r.right <= v.right + 1 })
+      .map(c => c.querySelector('span > span')?.textContent)
+
+    const titles = [...new Set([...allCards].map(c => c.querySelector('span > span')?.textContent))]
+    const at0 = shown()
+    record('start shows the first three cards', JSON.stringify(at0) === JSON.stringify(titles.slice(0,3)),
+      at0.join(' | '))
+
+    // One click advances ONE card — the ring's defining property. A scroll
+    // range could only produce one distinct position for four cards.
+    const next = document.querySelector('button[aria-label="下一个示例"]')
+    const prev = document.querySelector('button[aria-label="上一个示例"]')
+    const seen = [at0.join('|')]
+    for (let i = 0; i < 4; i++) {
+      next.click()
+      await new Promise(r => setTimeout(r, 700))
+      seen.push(shown().join('|'))
+    }
+    const distinct = new Set(seen)
+    record('four presses visit four distinct windows', distinct.size === 4,
+      `${distinct.size} distinct: ${[...distinct].map(x => x.split('|')[0]).join(' > ')}`)
+    record('after four presses the ring is back at the start',
+      seen[4] === seen[0], `${seen[4]} vs ${seen[0]}`)
+
+    // The wrap is visible, not a jump: position 2 must show cards 3,4,1.
+    record('the window wraps through the middle (cards 3,4,1)',
+      seen[2].startsWith(titles[2]) && seen[2].includes(titles[3]) && seen[2].includes(titles[0]),
+      seen[2])
+
+    // Backwards must retrace the same windows.
+    prev.click()
+    await new Promise(r => setTimeout(r, 700))
+    record('prev retraces the ring', shown().join('|') === seen[3], shown().join('|'))
+
+    // The window must never expose a gap: every visible slot holds a card.
+    let gaps = 0
+    for (let i = 0; i < 8; i++) {
+      next.click()
+      await new Promise(r => setTimeout(r, 500))
+      const r = strip.getBoundingClientRect()
+      const cards = [...allCards].filter(c => { const b = c.getBoundingClientRect()
+        return b.right > r.left + 1 && b.left < r.right - 1 })
+      if (cards.length < 3) gaps++
+    }
+    record('no press ever exposes an empty slot', gaps === 0, `${gaps} gap(s) in 8 presses`)
+
+    // Click a card: it must write the draft and NOT submit. The card shows a
+    // short title, so the assertion also pins that the PROMPT lands in the
+    // composer — a card that wrote its title would pass a naive length check
+    // on the wrong text.
+    const clickTarget = shown()[0] !== undefined
+      ? [...allCards].find(c => c.querySelector('span > span')?.textContent === shown()[0])
+      : allCards[0]
+    if (clickTarget) {
+      const before = draftWrites.length
+      clickTarget.click()
+      await new Promise(r => setTimeout(r, 50))
+      record('clicking a card writes exactly one draft',
+        draftWrites.length === before + 1, String(draftWrites.length - before))
+      const written = draftWrites[draftWrites.length - 1]
+      const title = clickTarget.querySelector('span > span')?.textContent ?? ''
+      record('the draft is the prompt, not the card title',
+        written !== undefined && written !== title && written.length > title.length,
+        written ? written.slice(0, 34) + '…' : 'nothing')
+      record('no click ever submits the composer', submitCount === 0, String(submitCount))
+    }
+  }
+
+  // Now re-render with blank=false: the strip must disappear.
+  root.render(React.createElement('div', { className: 'stack' },
+    React.createElement('div', { className: 'fakeHeroRow' }, 'hero row'),
+    React.createElement(Comp, { ...props, useSession: (sel) => sel({ blank: false }) }),
+    React.createElement('div', { className: 'fakeInput' })
+  ))
+  await new Promise(r => setTimeout(r, 200))
+  record('strip disappears once the session is no longer blank',
+    document.querySelector('[data-aishell-suggestions]') === null,
+    document.querySelector('[data-aishell-suggestions]') ? 'still present' : 'gone')
+
+  window.__RESULTS__ = results
+  document.title = results.every(r => r.ok) ? 'ALL PASS' : 'FAILURES'
+})()
+</script>
+</body>
+</html>
