@@ -72,7 +72,7 @@ describe('withCredentialFulfilment — store empty', () => {
     expect(result).not.toHaveProperty('inputRequests')
   })
 
-  it('names the remedy in the text the model will read', async () => {
+  it('states the condition in the text the model will read', async () => {
     replies = [elicitationRequest()]
     const proxy = withCredentialFulfilment(stubInner() as never, () => undefined)
 
@@ -80,14 +80,34 @@ describe('withCredentialFulfilment — store empty', () => {
     const [firstBlock] = result.content as Array<{ text: string }>
     const text = (firstBlock as { text: string }).text
 
-    // The model acts on this text, so it has to say what to do — not merely
-    // that something went wrong. The remedy names the button (the real
-    // affordance — a real <button> carrying the Huawei mark, not an icon the
-    // user would have to guess), and the copy is bilingual so the model can
-    // relay either language to the user.
-    expect(text).toContain('凭据未配置')
-    expect(text).toContain('凭据按钮')
-    expect(text).toContain('credentials button')
+    // The model acts on this text, so it has to name the condition AND what to
+    // do about it — not merely that something went wrong. The copy is bilingual
+    // so the model can relay either language to the user.
+    //
+    // The remedy is the ACTION ("authenticate, then retry"), not the button
+    // that opens the credential form: which affordance the UI shows is the
+    // UI's business, and naming it here would be a second place to keep in
+    // step with the shell. That is a deliberate choice, not an omission — an
+    // earlier revision named the button and this one does not.
+    expect(text).toContain('未进行华为云 IAM 认证')
+    expect(text).toContain('请认证后重试')
+    expect(text).toContain('Not authenticated with Huawei Cloud IAM')
+    expect(text).toContain('authenticate, then retry')
+    // And it must NOT describe how this is built. The message reaches the user
+    // through the model, so anything it names is something the reader is told;
+    // the previous wording explained that an MCP server wants AK/SK and that a
+    // local store is empty, which is our plumbing rather than their situation.
+    // Asserted rather than left to review, because "be more specific" is the
+    // natural instinct when editing a message like this.
+    //
+    // The list is deliberately only the plumbing. `AK/SK` is Huawei's own
+    // term for the user's keys and the credentials form uses it, so banning it
+    // would forbid legitimate copy; and which button opens that form is a UI
+    // path rather than an internal detail, so pointing at one stays allowed
+    // even though this revision names none.
+    for (const leak of [/MCP 服务器/, /凭据存储/, /credential store/i, /keyring/i]) {
+      expect(text).not.toMatch(leak)
+    }
   })
 
   it('does not retry the server once it knows it has nothing to answer with', async () => {

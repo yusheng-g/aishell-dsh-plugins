@@ -235,13 +235,15 @@ export class GatewayAdapter extends LlmAdapter {
     return { ak, sk, ...(securityToken ? { securityToken } : {}) }
   }
 
-  /** Read credentials or throw MISSING_CREDENTIAL — every signing code path goes through here. */
+  /**
+   * Read credentials or throw `MISSING_CREDENTIAL` — every signing code path
+   * goes through here.
+   */
   private requireCredentials(): SignCredentials {
     const creds = this.readCredentials()
     if (!creds) {
       throw new LlmError(
-        'aishell-llm: HW_ACCESS_KEY and HW_SECRET_KEY not found in credential store '
-        + '(service "aishell-dsh"); store them first',
+        'aishell-llm: not authenticated with Huawei Cloud IAM',
         'MISSING_CREDENTIAL',
       )
     }

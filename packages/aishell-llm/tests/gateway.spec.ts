@@ -293,8 +293,22 @@ describe('GatewayAdapter — stream', () => {
     // transient fault. Asserting on the message alone let a re-wrap through.
     expect(caught).toBeInstanceOf(LlmError)
     expect((caught as LlmError).code).toBe('MISSING_CREDENTIAL')
-    expect((caught as Error).message).toMatch(/HW_ACCESS_KEY and HW_SECRET_KEY not found/)
+    // What the message must SAY: the condition the person is in.
+    expect((caught as Error).message).toMatch(/not authenticated with Huawei Cloud IAM/)
     expect((caught as Error).message).not.toMatch(/request failed/)
+    // What it must NOT say. This reaches the chat pane, so it must describe the
+    // user's situation and nothing about how the adapter is built. The list is
+    // the exact set the previous version leaked — storage keys, the credential
+    // store, the keyring service name, and an internal setup instruction — and
+    // it is asserted rather than left to review, because the natural way to
+    // make such a message "more helpful" is to put all four back.
+    for (const leak of [
+      /HW_ACCESS_KEY/, /HW_SECRET_KEY/, /HW_SECURITY_TOKEN/,
+      /credential store/i, /keyring/i, /aishell-dsh/,
+      /store them/i,
+    ]) {
+      expect((caught as Error).message).not.toMatch(leak)
+    }
     expect(fetchMock).not.toHaveBeenCalled()
   })
 

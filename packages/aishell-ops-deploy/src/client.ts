@@ -220,21 +220,29 @@ export function withCredentialFulfilment(
         //
         // `isError: true` is what actually carries a message to the model.
         //
-        // The remedy names the chip, not a settings page: the credential form
-        // is opened by the chip beside the chat input. The copy is bilingual
-        // by design — this is model-facing text and the tool layer has no
-        // access to the UI's locale; the model relays whichever sentence
-        // matches the user's language.
+        // The copy is bilingual by design — this is model-facing text and the tool
+        // layer has no access to the UI's locale; the model relays whichever
+        // sentence matches the user's language.
+        //
+        // It states the user-facing CONDITION and stops: not authenticated,
+        // authenticate and retry. The earlier wording went further and explained
+        // how this is built ("the MCP server requires AK/SK, the local
+        // credential store is empty"), which named a component the reader never
+        // interacts with and a storage state they cannot see — none of which
+        // changes what they should do.
+        //
+        // The remedy is deliberately NOT spelled out here either. Which
+        // affordance opens the credential form is the UI's business, and
+        // duplicating a UI path into a tool message means two places to keep in
+        // step; the earlier revision named the button and this one does not, by
+        // choice. "Authenticate" is what the reader has to act on.
         if (Object.keys(inputResponses).length === 0) {
           return {
             content: [{
               type: 'text',
               text:
-                '华为云凭据未配置，无法完成认证：MCP 服务器要求填写 AK/SK，但本机凭据存储为空，' +
-                '且未收到填写的凭据。请点击对话输入框上方的凭据按钮填写华为云 Access Key / Secret Key 后重试。' +
-                ' / Huawei Cloud credentials are not configured, so authentication could not complete: ' +
-                'the MCP server requires AK/SK, the local credential store is empty, and none was entered. ' +
-                'Click the credentials button above the chat input to enter the Huawei Cloud Access Key / Secret Key, then retry.',
+                '未进行华为云 IAM 认证，请认证后重试。' +
+                ' / Not authenticated with Huawei Cloud IAM. Please authenticate, then retry.',
             }],
             isError: true,
           } as CallToolResult
