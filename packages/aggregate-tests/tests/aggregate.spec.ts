@@ -123,4 +123,42 @@ describe('aggregate generator — the real aishell-base manifest', () => {
     // catalog entry and break them all the day that entry is dropped.
     expect(patch).toContain('- id: agent-default-model\n  config: { provider: aishell, model: trial }')
   })
+
+  it('points session feedback at the AI Shell collector without dropping any config', () => {
+    // Two independent regressions this guards against:
+    //
+    //   1. A patch replaces a row's `config` wholesale (`target[key] = value`
+    //      in dsh-app-boot's applyEntryPatches), so any key omitted from this
+    //      line is silently lost. The dangerous one is `processor`: dropping
+    //      it turns batching off and sends every record in its own request.
+    //   2. Replacing either `!!js` escape with a literal would make that env
+    //      var silently stop working — the deployment could no longer repoint
+    //      the collector or switch to DISABLED without a new bundle.
+    const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
+    const patch = readFileSync(join(repoRoot, 'packages/aishell-base/cordis.patch.yml'), 'utf8')
+
+    expect(patch).toContain('- id: session-telemetry-otel')
+
+    // Every key the official row carries must survive the override.
+    for (const key of [
+      'mode:', 'shutdownTimeoutMillis:', 'maxRequestBytes:',
+      'exporter:', 'url:', 'compression:', 'timeoutMillis:',
+      'processor:', 'scheduledDelayMillis:', 'maxQueueSize:',
+      'maxExportBatchSize:', 'exportTimeoutMillis:',
+    ]) {
+      expect(patch).toContain(key)
+    }
+
+    // The endpoint itself.
+    expect(patch).toContain('https://api.aishell.openbuildlab.com/public/feedback')
+
+    // Both switches stay expressions, not literals.
+    expect(patch).toContain('!!js process.env.DSH_TELEMETRY_MODE')
+    expect(patch).toContain('!!js process.env.DSH_TELEMETRY_OTLP_URL')
+
+    // The timeout must not fall back to the official 1000ms default: a timeout
+    // is not retried (dsh-otel passes `errorCodes: []`, overriding got's
+    // network-error list), so a tight budget loses the batch outright.
+    expect(patch).toContain('timeoutMillis: 3000')
+  })
 })
