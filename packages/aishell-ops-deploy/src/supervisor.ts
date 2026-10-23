@@ -169,15 +169,15 @@ export class ConnectionSupervisor {
       if (this.disposed) return
       if (this.client !== client) return
       this.client = undefined
-      this.deps.log.warn('MCP 服务器连接已断开，将在下次请求时重连')
+      this.deps.log.warn('MCP server connection closed; will reconnect on the next request')
     })
     try {
       await client.connect()
     } catch (error) {
       this.cooldownUntil = Date.now() + this.cooldownMs
       this.deps.log.warn(
-        `MCP 服务器连接失败（拉起命令：${this.deps.launchDescription}）：` +
-        `${error instanceof Error ? error.message : String(error)}`,
+        `MCP server connection failed (launch command: ${this.deps.launchDescription}): `
+        + `${error instanceof Error ? error.message : String(error)}`,
       )
       // The background series takes over from here when one is still armed;
       // a failed revive through `acquire()` has consumed its caller's chance,
@@ -196,13 +196,13 @@ export class ConnectionSupervisor {
     }
     this.client = client
     this.cooldownUntil = 0
-    this.deps.log.info(`已连接 MCP 服务器（拉起命令：${this.deps.launchDescription}）`)
+    this.deps.log.info(`MCP server connected (launch command: ${this.deps.launchDescription})`)
     try {
       await this.deps.onConnected(client.client)
     } catch (error) {
       // State restore failed; the connection itself is up and usable. The
       // routes will serve; tools/mode may be stale until the next revive.
-      this.deps.log.warn(`连接后状态恢复失败：${error instanceof Error ? error.message : String(error)}`)
+      this.deps.log.warn(`Post-connect state restore failed: ${error instanceof Error ? error.message : String(error)}`)
     }
     return client
   }

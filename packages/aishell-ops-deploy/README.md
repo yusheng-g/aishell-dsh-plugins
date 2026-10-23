@@ -69,7 +69,7 @@ The read-only / read-write switch lives in the MCP server process, not here. The
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `command` | `string?` | `process.execPath` | Command that launches the MCP server. The default runs the packaged server entry under the host's own Node runtime. Set together with `args` when overriding (e.g. `command: 'npx'`, `args: ['-y', '@huaweidevtools/mcp-huaweicloud-ops-deploy@0.0.1']`). |
+| `command` | `string?` | `process.execPath` | Command that launches the MCP server. The default runs the packaged server entry under the host's own Node runtime. Set together with `args` when overriding (e.g. `command: 'npx'`, `args: ['-y', '@huaweidevtools/mcp-huaweicloud-ops-deploy@0.0.6']`). |
 | `args` | `string[]?` | `[<packaged server entry>]` | Args for the launch command. Only meaningful together with an overridden `command`; setting `command` without `args` is rejected at activation. |
 | `keyringService` | `string?` | `aishell-dsh` | Credential store service name (shared with aishell-llm/credentials). |
 | `defaultRegion` | `string?` | `cn-north-4` | Region passed to the server as `HW_REGION_NAME`. |
@@ -80,9 +80,11 @@ The row in `cordis.patch.yml` deliberately carries no `config`: overriding `args
 
 ## Why the server comes as an exact-version dependency
 
-`dependencies` pins `@huaweidevtools/mcp-huaweicloud-ops-deploy@0.0.1` — the release line, exact. A moving dist-tag (whether `beta` or main's earlier `latest` pin) resolves against the registry at install time, which is precisely the network dependency the offline payload exists to eliminate (a first cold start had to download tens of MB, timing out on restricted networks).
+`dependencies` pins `@huaweidevtools/mcp-huaweicloud-ops-deploy@0.0.6` — the release line, exact, and the single source of truth for which build runs (the code holds no second copy of the version; see `src/server-launch.ts`). A moving dist-tag (whether `beta` or main's earlier `latest` pin) resolves against the registry at install time, which is precisely the network dependency the offline payload exists to eliminate (a first cold start had to download tens of MB, timing out on restricted networks).
 
-Why `0.0.1` specifically: it is byte-identical to the last beta (0.0.1-beta.9) apart from the version field — the elicitation, permission-mode, and credential-scope paths this plugin uses are unchanged between them, and it carries no dependency delta. The later releases (0.0.2+) add an HTTP transport mode this plugin does not use (stdio only) plus a new `@modelcontextprotocol/node` dependency; move the pin when a release the plugin actually needs ships, keeping it in step with the offline payload's tgz.
+Move the pin when a release the plugin actually needs ships, keeping it in step with the offline payload's tgz. Two things make a bump safe to judge, and both are checkable rather than a matter of trust: compare the two versions' `dependencies` on the registry (an added runtime dependency changes what the payload must ship), and launch the new build over stdio to confirm it answers `initialize` and lists its tools. `0.0.5 -> 0.0.6` passes both: the dependency set is identical across the two, and the server starts under the host's Node and lists 18 tools.
+
+What 0.0.6 adds is `annotations` (MCP SEP-1416 risk hints) on all 18 tools, plus English `title` values that replace the earlier Chinese ones. **DSH does not read either field** — its MCP client maps tools with `name`, `rawName`, `description`, and `inputSchema` only — so this release changes nothing about how the tools behave under DSH. Other MCP clients (Claude Code, Cursor) do read them, which is where the value lands. Risk-gating inside DSH is a separate matter entirely, and annotations would not provide it even if they were forwarded: they are advisory hints, and the server's own gates remain the boundary.
 
 ## Storing credentials
 

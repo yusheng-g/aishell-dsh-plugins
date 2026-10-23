@@ -348,7 +348,7 @@ describe('ops-deploy — mount', () => {
     // The mode read now runs inside the supervisor's onConnected hook; its
     // failure is contained there (the connection stays up) and logged with
     // the hook's own prefix.
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('连接后状态恢复失败'))
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Post-connect state restore failed'))
     spy.mockRestore()
   })
 })

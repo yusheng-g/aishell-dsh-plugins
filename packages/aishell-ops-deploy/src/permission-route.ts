@@ -78,7 +78,9 @@ function json(body: unknown, status = 200): Response {
  * Read the mode from the server.
  *
  * @param deps - route collaborators.
- * @returns the current mode, or a failure the client can display.
+ * @returns the current mode, or a failure whose `error` is English diagnostic
+ *          text for the network tab and the server log — the client half reads
+ *          only `ok`/`mode` and renders its own localized copy for a person.
  */
 export async function getMode(deps: PermissionRouteDeps): Promise<Response> {
   let client = deps.client()
@@ -86,7 +88,7 @@ export async function getMode(deps: PermissionRouteDeps): Promise<Response> {
   if (client === undefined) {
     return json({
       ok: false,
-      error: 'MCP 服务器尚未连接，权限模式暂不可用',
+      error: 'MCP server is not connected; permission mode is unavailable',
     } satisfies PermissionFailure)
   }
   try {
@@ -95,7 +97,7 @@ export async function getMode(deps: PermissionRouteDeps): Promise<Response> {
   } catch (error) {
     return json({
       ok: false,
-      error: `读取权限模式失败：${error instanceof Error ? error.message : String(error)}`,
+      error: `Failed to read permission mode: ${error instanceof Error ? error.message : String(error)}`,
     } satisfies PermissionFailure)
   }
 }
@@ -105,20 +107,21 @@ export async function getMode(deps: PermissionRouteDeps): Promise<Response> {
  *
  * @param deps - route collaborators.
  * @param request - the incoming POST; its body carries `{ mode }`.
- * @returns the applied change, or a failure the client can display.
+ * @returns the applied change, or a failure in the same English diagnostic
+ *          form as {@link getMode}.
  */
 export async function setMode(deps: PermissionRouteDeps, request: Request): Promise<Response> {
   let body: unknown
   try {
     body = await request.json()
   } catch {
-    return json({ ok: false, error: '请求体不是合法 JSON' }, 400)
+    return json({ ok: false, error: 'Request body is not valid JSON.' }, 400)
   }
 
   const mode = (body as { mode?: unknown } | null | undefined)?.mode
   if (typeof mode !== 'string' || !(PERMISSION_MODES as readonly string[]).includes(mode)) {
     return json(
-      { ok: false, error: `mode 必须是 ${PERMISSION_MODES.join(' 或 ')}` },
+      { ok: false, error: `mode must be one of: ${PERMISSION_MODES.join(', ')}` },
       400,
     )
   }
@@ -126,7 +129,7 @@ export async function setMode(deps: PermissionRouteDeps, request: Request): Prom
   let client = deps.client()
   if (client === undefined) client = await deps.revive?.()
   if (client === undefined) {
-    return json({ ok: false, error: 'MCP 服务器尚未连接，无法切换权限模式' })
+    return json({ ok: false, error: 'MCP server is not connected; cannot change permission mode' })
   }
 
   try {
@@ -136,7 +139,7 @@ export async function setMode(deps: PermissionRouteDeps, request: Request): Prom
   } catch (error) {
     return json({
       ok: false,
-      error: `切换权限模式失败：${error instanceof Error ? error.message : String(error)}`,
+      error: `Failed to change permission mode: ${error instanceof Error ? error.message : String(error)}`,
     })
   }
 }

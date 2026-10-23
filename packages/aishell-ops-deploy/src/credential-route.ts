@@ -49,7 +49,16 @@ export interface CredentialResetStatus extends CredentialResetResult {
 /** Failed response. */
 export interface CredentialResetFailure {
   readonly ok: false
-  /** Human-readable reason, in the UI's language. */
+  /**
+   * Human-readable reason, rendered verbatim by the client's form.
+   *
+   * English, like every thrown or returned message in this repo's host halves.
+   * That is a deliberate uniformity rather than a per-message judgement: the
+   * browser half owns localized copy through its own `t`, and a server string
+   * cannot reach that seat, so mixing languages here would mean a Chinese user
+   * sees a localized fallback in one branch and an English server message in
+   * the other, for the same failure.
+   */
   readonly error: string
 }
 
@@ -64,7 +73,7 @@ export async function resetStoredCredentials(deps: CredentialRouteDeps): Promise
   if (client === undefined) client = await deps.revive?.()
   if (client === undefined) {
     return Response.json(
-      { ok: false, error: 'MCP 服务器尚未连接，无法清除服务端凭据' } satisfies CredentialResetFailure,
+      { ok: false, error: 'MCP server is not connected; cannot clear the server credentials' } satisfies CredentialResetFailure,
       { status: 503 },
     )
   }
@@ -78,7 +87,7 @@ export async function resetStoredCredentials(deps: CredentialRouteDeps): Promise
     return Response.json(
       {
         ok: false,
-        error: `清除服务端凭据失败：${error instanceof Error ? error.message : String(error)}`,
+        error: `Failed to clear the server credentials: ${error instanceof Error ? error.message : String(error)}`,
       } satisfies CredentialResetFailure,
       { status: 502 },
     )

@@ -166,9 +166,9 @@ function resolveCredentialScope(scope: string | undefined): string {
   const normalized = scope.trim().toLowerCase()
   if (!SCOPE_PATTERN.test(normalized)) {
     throw new Error(
-      `aishell-ops-deploy: credentialScope ${JSON.stringify(scope)} is not valid — ` +
-        `expected 1-64 characters of [a-z0-9_-], starting with a letter or digit ` +
-        `(for example "${DEFAULT_CREDENTIAL_SCOPE}" or "claude-code").`,
+      `aishell-ops-deploy: credentialScope ${JSON.stringify(scope)} is invalid. `
+      + 'Expected 1-64 characters of [a-z0-9_-] starting with a letter or digit '
+      + `(for example "${DEFAULT_CREDENTIAL_SCOPE}").`,
     )
   }
   return normalized
@@ -200,8 +200,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   // under a custom command would spawn nonsense (`npx <entry.js>`).
   if (config.command !== undefined && config.args === undefined) {
     throw new Error(
-      `aishell-ops-deploy: config.command ${JSON.stringify(config.command)} is set without config.args — ` +
-        `set both together (the packaged-entry default args only apply to the packaged launch).`,
+      `aishell-ops-deploy: config.command ${JSON.stringify(config.command)} is set without config.args. `
+      + 'Set both together; the packaged default args apply only to the packaged launch.',
     )
   }
   const launch = config.command === undefined

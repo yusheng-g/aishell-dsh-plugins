@@ -46,22 +46,20 @@ import { dirname, join } from 'node:path'
 /** The npm package this plugin launches as a stdio MCP server. */
 export const MCP_SERVER_PACKAGE = '@huaweidevtools/mcp-huaweicloud-ops-deploy'
 /**
- * Exact server version this plugin depends on (and that the offline payload
- * pins). Exact, not a dist-tag: a moving `beta`/`latest` reference would
- * resolve against the registry at install time, which is precisely the
- * network dependency the payload exists to eliminate.
+ * Entry file inside the server package when its `bin` field names none.
  *
- * `0.0.1` is the release line and is byte-identical to the last `beta`
- * (0.0.1-beta.9) apart from the version field — the elicitation, permission,
- * and credential-scope paths this plugin uses are unchanged between them, and
- * 0.0.1 carries no dependency delta. The later 0.0.2+ releases add an HTTP
- * transport mode this plugin does not use (stdio only) plus a new
- * `@modelcontextprotocol/node` dependency; move the pin when a release the
- * plugin actually needs ships, keeping it in step with the offline payload's
- * tgz and `dependencies` in package.json.
+ * The VERSION this plugin runs is not declared here. It is the exact pin in
+ * `dependencies` (`package.json`), which is the single source of truth: npm
+ * enforces it, the offline payload ships that tgz, and `createRequire` below
+ * resolves through it with no PATH lookup.
+ *
+ * A second copy in this module used to exist (`MCP_SERVER_VERSION`) and had
+ * already drifted — it still said `0.0.1` while the manifest pinned `0.0.5`.
+ * Nothing read it, so nothing caught it; the only effect was that a reader
+ * trusting this file would conclude the wrong version. Removed rather than
+ * corrected: a duplicate that must be updated by hand will drift again, and
+ * an exact pin is already the manifest's job.
  */
-export const MCP_SERVER_VERSION = '0.0.1'
-/** Entry file inside the server package when its `bin` field names none. */
 const DEFAULT_ENTRY = 'dist/index.js'
 
 /** How the server is to be launched. */
@@ -126,13 +124,22 @@ function defaultResolveManifest(pkg: string): ResolvedManifest {
   } catch (error) {
     // The named-package message is rewritten, not wrapped: the raw
     // ERR_MODULE_NOT_FOUND text points at this plugin's file tree, which is
-    // where the lookup *started*, not what went missing. What the operator
-    // needs is the remedy for the one real cause — the offline payload did
-    // not install the server beside this plugin — plus the escape hatch.
+    // where the lookup *started*, not what went missing.
+    //
+    // English, like every other thrown message in this repo's host halves: this
+    // surfaces in a console or a log during activation, before any UI exists,
+    // and the person reading it is diagnosing a deployment. There is no locale
+    // to honour here — `ctx.locale` is a client-side rendering seat and the
+    // host half has no access to it.
+    //
+    // The remedy stays; the mechanism description does not. Saying the server
+    // is resolved "as a dependency of this plugin, through the node_modules
+    // walk" told the reader how the lookup works without changing what they do.
     throw new Error(
-      `aishell-ops-deploy: 打包的 MCP 服务器包 ${pkg} 无法定位（${error instanceof Error ? error.message : String(error)}）。` +
-        `离线安装应把该服务器与本插件一起装进 profile 的 node_modules；` +
-        `若为独立安装或调试场景，可在插件 config 中显式设置 command/args（例如 command: 'npx'）绕过打包路径。`,
+      `aishell-ops-deploy: cannot locate the MCP server package ${pkg}: `
+      + `${error instanceof Error ? error.message : String(error)}\n`
+      + 'Set config.command and config.args to override the packaged launch '
+      + `(for example command: 'npx', args: ['-y', '${MCP_SERVER_PACKAGE}']).`,
     )
   }
 }
@@ -148,7 +155,7 @@ function defaultResolveManifest(pkg: string): ResolvedManifest {
  * @param bin - the manifest's `bin` value.
  * @returns the entry path relative to the package root.
  * @throws when `bin` is present but not a string or a string-valued map. The
- *         message carries the package context: a bare "names no string entry"
+ *         message carries the package context: a bare "maps to no string entry"
  *         would point at the manifest without saying whose.
  */
 function entryOf(bin: unknown): string {
@@ -157,11 +164,11 @@ function entryOf(bin: unknown): string {
   if (typeof bin === 'object' && bin !== null) {
     const first = Object.values(bin)[0]
     if (typeof first !== 'string') {
-      throw new Error(`aishell-ops-deploy: ${MCP_SERVER_PACKAGE} 的 bin 字段没有可用的字符串入口`)
+      throw new Error(`aishell-ops-deploy: ${MCP_SERVER_PACKAGE} bin maps to no string entry`)
     }
     return first
   }
   throw new Error(
-    `aishell-ops-deploy: ${MCP_SERVER_PACKAGE} 的 bin 字段类型为 ${typeof bin}，应为字符串或映射`,
+    `aishell-ops-deploy: ${MCP_SERVER_PACKAGE} bin is ${typeof bin}, expected a string or a map`,
   )
 }

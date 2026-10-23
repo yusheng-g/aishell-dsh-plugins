@@ -177,18 +177,18 @@ async function verifyCredentials(ak: string, sk: string, securityToken?: string)
   const signed = sign('GET', IAM_HOST, path, {}, '', { ak, sk, ...(securityToken ? { securityToken } : {}) })
   const resp = await fetch(`https://${IAM_HOST}${path}`, { headers: { ...signed } })
   if (resp.status === 401) {
-    throw new Error('凭据验证失败：华为云返回未授权（401），请检查 AK/SK 或 Security Token 是否正确')
+    throw new Error('Credential verification failed: Huawei Cloud returned 401. Check the Access Key, Secret Key, and Security Token.')
   }
   if (resp.status === 403) {
-    throw new Error('凭据验证失败：该凭据无 IAM 读取权限（403）')
+    throw new Error('Credential verification failed: this credential cannot read IAM (403).')
   }
   if (!resp.ok) {
-    throw new Error(`凭据验证失败：华为云返回 ${resp.status}`)
+    throw new Error(`Credential verification failed: Huawei Cloud returned ${resp.status}.`)
   }
   const body = await resp.json() as { domains?: Array<{ name?: string }> }
   const name = body.domains?.[0]?.name
   if (!name) {
-    throw new Error('验证成功但未返回账号名')
+    throw new Error('Credential verified, but Huawei Cloud returned no account name.')
   }
   return name
 }
@@ -201,15 +201,15 @@ function jsonError(status: number, message: string): Response {
 /** Read a bounded JSON object body, or throw a user-readable message. */
 async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
   const text = await request.text()
-  if (text.length > MAX_BODY_BYTES) throw new Error('请求体过大')
+  if (text.length > MAX_BODY_BYTES) throw new Error('Request body too large.')
   let parsed: unknown
   try {
     parsed = JSON.parse(text)
   } catch {
-    throw new Error('请求体不是合法 JSON')
+    throw new Error('Request body is not valid JSON.')
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw new Error('请求体必须是 JSON 对象')
+    throw new Error('Request body must be a JSON object.')
   }
   return parsed as Record<string, unknown>
 }
@@ -274,7 +274,7 @@ export function createCredentialRoutes(deps: CredentialRoutesDeps): {
       const ak = optionalString(body.accessKeyId)
       const sk = optionalString(body.secretAccessKey)
       const token = optionalString(body.securityToken)
-      if (!ak || !sk) return jsonError(400, 'Access Key 与 Secret Key 均为必填')
+      if (!ak || !sk) return jsonError(400, 'Access Key and Secret Key are both required.')
 
       let accountName: string
       try {
@@ -296,7 +296,7 @@ export function createCredentialRoutes(deps: CredentialRoutesDeps): {
         // A save without a token removes a previously stored one.
         if (token) store.set(TOKEN_ACCOUNT, token)
       } catch (error) {
-        const message = `凭据已验证，但写入凭据存储失败：${error instanceof Error ? error.message : String(error)}`
+        const message = `Credential verified, but storing it failed: ${error instanceof Error ? error.message : String(error)}`
         recordStatus([{ op: 'set', path: ['lastError'], value: message }])
         return jsonError(500, message)
       }

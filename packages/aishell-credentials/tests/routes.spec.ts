@@ -62,7 +62,7 @@ describe('credential routes — save', () => {
   })
 
   it('stores nothing when verification rejects, and reports the reason', async () => {
-    const { routes, store, statusWrites } = setup(() => Promise.reject(new Error('凭据验证失败：401')))
+    const { routes, store, statusWrites } = setup(() => Promise.reject(new Error('verification failed: 401')))
 
     const response = await routes.save(saveRequest(GOOD))
     const body = await response.json()

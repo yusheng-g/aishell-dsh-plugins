@@ -101,9 +101,9 @@ describe('resolveServerLaunch — resolution failure', () => {
     // wraps exactly that error class. The wording is verified by regex
     // against the source's thrown string below.
     const source = readThisModuleSource()
-    expect(source).toMatch(/打包的 MCP 服务器包/)
-    expect(source).toMatch(/离线安装应把该服务器与本插件一起装进 profile 的 node_modules/)
-    expect(source).toMatch(/可在插件 config 中显式设置 command\/args/)
+    expect(source).toMatch(/cannot locate the MCP server package/)
+    expect(source).toMatch(/Set config\.command and config\.args/)
+    expect(source).toMatch(/-y/)
   })
 
   it('never falls back to npx', () => {

@@ -154,7 +154,7 @@ describe('acquire', () => {
 
     killLive(0)
 
-    expect(deps.log.warn).toHaveBeenCalledWith(expect.stringContaining('已断开'))
+    expect(deps.log.warn).toHaveBeenCalledWith(expect.stringContaining('connection closed'))
     // The stale live client is gone: currentClient reflects the death.
     expect(supervisor.currentClient()).toBeUndefined()
   })

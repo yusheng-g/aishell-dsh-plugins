@@ -88,7 +88,7 @@ export async function syncTools(
     const name = publicToolName(options.serverName, tool.name)
     if (definitions.has(name)) {
       throw new Error(
-        `aishell-ops-deploy(${options.serverName}): server listed tool "${tool.name}" more than once — invalid tool list`,
+        `aishell-ops-deploy: server "${options.serverName}" listed tool "${tool.name}" twice`,
       )
     }
     definitions.set(name, createMcpToolDefinition(ctx, {

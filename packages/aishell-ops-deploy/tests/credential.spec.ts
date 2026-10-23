@@ -86,7 +86,7 @@ describe('credential-route — failure', () => {
     expect(response.status).toBe(503)
     const body = await response.json() as { ok: boolean, error: string }
     expect(body.ok).toBe(false)
-    expect(body.error).toContain('尚未连接')
+    expect(body.error).toContain('not connected')
     // Nothing was attempted, so nothing may be reported as cleared.
     expect(body).not.toHaveProperty('scope')
     expect(calls).toEqual([])

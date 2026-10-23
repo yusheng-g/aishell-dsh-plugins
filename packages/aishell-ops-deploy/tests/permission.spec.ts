@@ -57,7 +57,7 @@ describe('permission-route — GET', () => {
     const response = await routes.get()
     const body = await response.json() as Record<string, unknown>
     expect(body.ok).toBe(false)
-    expect(String(body.error)).toContain('尚未连接')
+    expect(String(body.error)).toContain('not connected')
     // The failure must not name a mode at all. Reporting `mode: 'read_only'`
     // here would render as a working, locked-down switch when the link is
     // broken — the client would have no way to tell "safe" from "unknown".
@@ -117,7 +117,7 @@ describe('permission-route — POST', () => {
     const routes = createPermissionRoutes({ client: () => undefined })
     const body = await (await routes.set(post({ mode: 'read_write' }))).json() as Record<string, unknown>
     expect(body.ok).toBe(false)
-    expect(String(body.error)).toContain('尚未连接')
+    expect(String(body.error)).toContain('not connected')
   })
 })
 
