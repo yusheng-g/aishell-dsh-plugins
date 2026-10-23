@@ -61,7 +61,7 @@ function sdkTimestamp(): string {
  * Sign an HTTP request with SDK-HMAC-SHA256.
  *
  * @param method - HTTP method (GET, POST, ...).
- * @param host - Host component of the request URL (e.g. `api.aishell.openbuildlab.com`).
+ * @param host - Host component of the request URL (e.g. `openai.aishell.openbuildlab.com`).
  * @param path - Path component of the request URL (e.g. `/chat/completions`).
  * @param query - Query parameters as a key-value map.
  * @param body - Request body (stringified for hashing; empty string for GET).

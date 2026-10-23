@@ -104,7 +104,7 @@ describe('aishell-llm — apply registrations', () => {
     apply(ctx, Config({}))
     // A resolved default profile must not sign requests at a blank endpoint.
     const resolved = Config({})
-    expect(resolved.baseUrl.get()).toBe('https://api.aishell.openbuildlab.com/v1')
+    expect(resolved.baseUrl.get()).toBe('https://openai.aishell.openbuildlab.com/v1')
     expect(resolved.keyringService.get()).toBeUndefined()
   })
 })

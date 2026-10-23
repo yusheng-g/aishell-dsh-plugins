@@ -70,7 +70,7 @@ dsh plugin --profile <name> add @huaweidevtools/aishell-dsh-base
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `baseUrl` | `string?` | `https://api.aishell.openbuildlab.com/v1` | Chat API base URL. `/chat/completions` and `/models` are appended, so a base carrying its own path segment is signed and requested in full. |
+| `baseUrl` | `string?` | `https://openai.aishell.openbuildlab.com/v1` | Chat API base URL. `/chat/completions` and `/models` are appended, so a base carrying its own path segment is signed and requested in full. |
 | `keyringService` | `string?` | `aishell-dsh` | Credential store service name. |
 | `requestImagePixelBudget` | `number?` | `4194304` | Total-pixel cap one request image is scaled into. |
 | `requestImageMaxBytes` | `number?` | `1048576` | Encoded-byte target for one request image. |

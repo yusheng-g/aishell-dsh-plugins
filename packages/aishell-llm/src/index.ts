@@ -40,7 +40,7 @@ import { PROVIDER_DISPLAY_NAME } from './provider-name.ts'
 export type { GatewayAdapter, GatewayAdapterOptions } from './adapter.ts'
 
 /** Default chat API base URL. Both `/chat/completions` and `/models` hang below `/v1`. */
-const DEFAULT_BASE_URL = 'https://api.aishell.openbuildlab.com/v1'
+const DEFAULT_BASE_URL = 'https://openai.aishell.openbuildlab.com/v1'
 
 /**
  * Default total-pixel cap one request image is scaled into, and the encoded

@@ -44,7 +44,7 @@ import type { WireModel, WireModelList } from './types.ts'
 /** Adapter construction options. */
 export interface GatewayAdapterOptions {
   /**
-   * Resolve the current chat API base URL (e.g. `https://api.aishell.openbuildlab.com/v1`).
+   * Resolve the current chat API base URL (e.g. `https://openai.aishell.openbuildlab.com/v1`).
    *
    * A reader, not a value, for the same reason `resolveAttachments` is: this
    * plugin's whole Config is `Volatile`, so a settings edit is a

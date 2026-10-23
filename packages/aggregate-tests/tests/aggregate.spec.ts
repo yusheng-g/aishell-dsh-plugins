@@ -150,7 +150,7 @@ describe('aggregate generator — the real aishell-base manifest', () => {
     }
 
     // The endpoint itself.
-    expect(patch).toContain('https://api.aishell.openbuildlab.com/public/feedback')
+    expect(patch).toContain('https://public.aishell.openbuildlab.com/feedback')
 
     // Both switches stay expressions, not literals.
     expect(patch).toContain('!!js process.env.DSH_TELEMETRY_MODE')
