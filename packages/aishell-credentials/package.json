@@ -1,7 +1,7 @@
 {
   "name": "@huaweidevtools/aishell-dsh-client-credentials",
   "description": "AI Shell credentials — chip-opened web form for storing Huawei Cloud AK/SK in the credential store",
-  "version": "0.0.1-beta.9",
+  "version": "0.0.8",
   "publishConfig": {
     "access": "public"
   },
