@@ -15,7 +15,7 @@ User selects aishell/<model>
   → GatewayAdapter.stream(options)
 
   Every request is signed directly with AK/SK (SDK-HMAC-SHA256):
-    → credential store reads HW_ACCESS_KEY + HW_SECRET_KEY (+ optional HW_SECURITY_TOKEN)
+    → credential store reads the AK/SK pair (one record; optional STS token)
     → sign(POST, host, /chat/completions, query, body) → signed headers
     → POST {baseUrl}/chat/completions  (signed headers, OpenAI wire format)
     → parseSse → translate → StreamChunks
@@ -71,7 +71,6 @@ dsh plugin --profile <name> add @huaweidevtools/aishell-dsh-base
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `baseUrl` | `string?` | `https://openai.aishell.openbuildlab.com/v1` | Chat API base URL. `/chat/completions` and `/models` are appended, so a base carrying its own path segment is signed and requested in full. |
-| `keyringService` | `string?` | `aishell-dsh` | Credential store service name. |
 | `requestImagePixelBudget` | `number?` | `4194304` | Total-pixel cap one request image is scaled into. |
 | `requestImageMaxBytes` | `number?` | `1048576` | Encoded-byte target for one request image. |
 | `maxRequestImageBytes` | `number?` | `20971520` | Accumulated base64 image bytes one request accepts before the oldest images must be offloaded. |
@@ -87,11 +86,14 @@ The three image fields share `dsh-llm-pi-ai`'s defaults: the gateway publishes n
 ```sh
 node --input-type=module -e "
 import { createCredentialsStore } from '@huaweidevtools/aishell-dsh-credentials-store';
-const s = createCredentialsStore();
-s.set('HW_ACCESS_KEY', 'your-ak');
-s.set('HW_SECRET_KEY', 'your-sk');
-// Optional: temporary security token (STS)
-s.set('HW_SECURITY_TOKEN', 'your-token');
+import { writeHuaweiCloud } from '@huaweidevtools/aishell-dsh-credentials-store/accounts';
+
+// One record, one write. The pair and its optional STS token go in together.
+writeHuaweiCloud(createCredentialsStore(), {
+  ak: 'your-ak',
+  sk: 'your-sk',
+  // securityToken: 'your-token',   // only for temporary credentials
+});
 "
 ```
 

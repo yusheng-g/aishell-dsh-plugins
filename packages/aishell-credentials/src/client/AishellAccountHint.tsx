@@ -10,7 +10,7 @@
  * chip's place so the user knows to set up credentials before chatting.
  *
  * Clicking either posture opens the credential form in this conversation —
- * the same surface a blocked MCP call brings up.
+ * the same surface a blocked tool call brings up.
  *
  * Layout note: the host renders this entry and ContextMeter (the "N turns /
  * N steps" readout) as siblings inside one block-flow dock container. We

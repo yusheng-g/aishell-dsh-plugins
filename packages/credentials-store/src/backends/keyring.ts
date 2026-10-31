@@ -29,6 +29,7 @@
  */
 
 import { createRequire } from 'node:module'
+import { KEYRING_SERVICE } from '../scope.ts'
 import type { CredentialsStore, CredentialsStoreConfig } from '../index.ts'
 
 // Lazily resolved so a missing native binding (the known @napi-rs optional-deps
@@ -74,8 +75,8 @@ export class KeyringBackend implements CredentialsStore {
   private readonly options: KeyringEntryOptions
   private readonly Entry: KeyringModule['Entry']
 
-  constructor(config: CredentialsStoreConfig = {}) {
-    this.serviceName = config.service ?? 'aishell-dsh'
+  constructor(_config: CredentialsStoreConfig = {}) {
+    this.serviceName = KEYRING_SERVICE
     // Required, not preferred: an unavailable Secret Service must throw here so
     // the factory can fall through to a durable backend, rather than silently
     // landing in the kernel keyring's reboot-volatile store.

@@ -1302,8 +1302,7 @@ API 是**同步**的：`get` / `set` / `delete` / `has`。默认 service 名 `'a
 
 所以 keyring 通过构造探测后会被包进 `FailoverStore`：首次 `set`/`delete`
 失败（锁定钥匙环对**两者**都抛错，且保存路由先 delete 后 set）即**粘性**降级
-到 FingerprintBackend，**该 store 实例**之后不再碰 keyring（不是整个进程——
-一个 DSH 里有三个 store 实例：credentials / llm / ops-deploy 各一个）。
+到 FingerprintBackend，**该 store 实例**之后不再碰 keyring）。
 **不要**改成"构造时真写入探测"——锁定态会每次启动弹解锁框。
 
 **为什么读不能简单地优先 keyring（踩过）**：锁定集合对**存在**的条目也返回

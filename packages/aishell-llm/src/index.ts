@@ -64,8 +64,6 @@ const DEFAULT_MAX_REQUEST_IMAGE_BYTES = 20_971_520
 export interface Config {
   /** Chat API base URL. Default: the public aishell gateway. */
   readonly baseUrl: Volatile<string>
-  /** Credential store service name; empty selects the default `'aishell-dsh'`. */
-  readonly keyringService: Volatile<string | undefined>
   /** Total-pixel cap one request image is projected into. */
   readonly requestImagePixelBudget: Volatile<number>
   /** Encoded-byte target for one request image. */
@@ -85,7 +83,6 @@ export interface Config {
  */
 export const Config = z.object({
   baseUrl: z.string().default(DEFAULT_BASE_URL).volatile(),
-  keyringService: z.string().volatile(),
   requestImagePixelBudget: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET).volatile(),
   requestImageMaxBytes: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_MAX_BYTES).volatile(),
   maxRequestImageBytes: z.number().step(1).min(1).default(DEFAULT_MAX_REQUEST_IMAGE_BYTES).volatile(),
@@ -100,10 +97,7 @@ export const PROVIDER = 'aishell'
 export { PROVIDER_DISPLAY_NAME } from './provider-name.ts'
 
 export function apply(ctx: Context, config: Config): void {
-  const keyringService = config.keyringService.get()
-  const store = createCredentialsStore(
-    keyringService === undefined || keyringService === '' ? {} : { service: keyringService },
-  )
+  const store = createCredentialsStore()
   // Every value below is read through a thunk, not captured: this Config is
   // entirely Volatile, so an edit is a volatile-only loader update that commits
   // into the same references and returns without re-running apply()

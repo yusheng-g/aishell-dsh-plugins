@@ -9,19 +9,22 @@
  * The key never touches disk; the ciphertext is useless on a different machine.
  * Same-user-same-machine is trusted. VM cloning copies the machine UUID — a
  * known limitation, not a security hole.
- *
- * Ported from mcp-huaweicloud-ops-deploy/src/auth/fingerprint.ts.
  */
 
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import machineIdModule from 'node-machine-id'
+import { CREDENTIALS_FILE_NAME } from '../scope.ts'
+import { credentialsDir } from '../paths.ts'
 import type { CredentialsStore, CredentialsStoreConfig } from '../index.ts'
 
 const machineIdSync: () => string = machineIdModule.machineIdSync
 
+// Deliberately NOT the keyring service name: this is the scrypt salt for
+// the encrypted file, and changing it would make every existing
+// `credentials.enc` undecryptable — the file would read as empty and the
+// credentials would look cleared. It is frozen.
 const SALT = 'aishell-dsh/credentials/v1'
 const KEY_LEN = 32 // AES-256
 const NONCE_LEN = 12 // GCM standard (96-bit nonce)
@@ -61,27 +64,21 @@ function fingerprintDecrypt(data: Buffer): string {
 /**
  * Resolve the directory holding the encrypted credentials file.
  *
- * Priority: an explicit `config.credentialsDir` override → the host's
- * `DSH_HOME` (so credentials live alongside the rest of that host's data —
- * `~/.aishell/credentials` for the desktop app, `~/.dsh/credentials` for the
- * dsh CLI) → a standalone `~/.aishell-dsh` fallback for headless / library
- * use where no DSH host is involved.
+ * An explicit `config.credentialsDir` wins; otherwise `<DSH_HOME>/credentials`,
+ * resolved by the shared `paths` module so the terraform cache in
+ * `aishell-deploy` cannot drift to a different home.
  *
- * The `service` config still names the keyring service (and the fallback
- * directory name when neither `credentialsDir` nor `DSH_HOME` is set).
+ * Builds are separated by the *file name* — see `../scope.ts` — not by the
+ * directory.
  */
 function resolveCredentialsDir(config: CredentialsStoreConfig): string {
-  if (config.credentialsDir !== undefined) return config.credentialsDir
-  const dshHome = process.env.DSH_HOME
-  if (dshHome !== undefined && dshHome.trim() !== '') return join(dshHome, 'credentials')
-  const dirName = config.service ?? 'aishell-dsh'
-  return join(homedir(), `.${dirName}`)
+  return config.credentialsDir ?? credentialsDir()
 }
 
 /**
  * Encrypted-file {@link CredentialsStore}. Each account is one entry in a
  * single JSON map, encrypted as one file under the resolved credentials
- * directory (`$DSH_HOME/credentials/credentials.enc` by default).
+ * directory, named by the build's credential scope (see `../scope.ts`).
  *
  * Construction probes the machine ID + crypto — if `node-machine-id` cannot
  * resolve a UUID, construction throws and the factory falls back to
@@ -93,7 +90,7 @@ export class FingerprintBackend implements CredentialsStore {
 
   constructor(config: CredentialsStoreConfig = {}) {
     this.fileDir = resolveCredentialsDir(config)
-    this.filePath = join(this.fileDir, 'credentials.enc')
+    this.filePath = join(this.fileDir, CREDENTIALS_FILE_NAME)
     // Probe: deriveKey exercises node-machine-id. If it throws, the factory
     // falls back to MemoryBackend.
     deriveKey()

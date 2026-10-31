@@ -18,15 +18,20 @@
     - id: aishell-brand
       name: '@huaweidevtools/aishell-dsh-brand'
 
-# from ../aishell-ops-deploy
+# from ../aishell-deploy
 - insert:
-    - id: aishell-ops-deploy
-      name: '@huaweidevtools/aishell-dsh-ops-deploy'
+    - id: aishell-deploy
+      name: '@huaweidevtools/aishell-dsh-deploy'
 
 # from ../aishell-huaweicloud-docs
 - insert:
     - id: aishell-huaweicloud-docs
       name: '@huaweidevtools/aishell-dsh-huaweicloud-docs'
+
+# from ../aishell-e2b
+- insert:
+    - id: aishell-e2b
+      name: '@huaweidevtools/aishell-dsh-e2b'
 
 # overridden upstream rows (id-targeted; this layer applies after the official bundles)
 - id: agent-default-model

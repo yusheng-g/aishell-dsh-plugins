@@ -28,7 +28,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 let nextKey = 0
 
 /**
- * One presentation of "the MCP server needs credentials".
+ * One presentation of the credential form.
  *
  * The `key` is opaque to the framework and only has to change when the
  * presentation must remount; `kind` is this domain's own discriminator, which
@@ -50,28 +50,19 @@ export interface CredentialFormInteraction {
    * string; branded by a cast (see the import note).
    */
   readonly sessionId: SessionId
-  /**
-   * Whether a chip opened this form rather than a Host request. Only the
-   * component reads it: the title and the cancel semantics follow the door
-   * the form came in by, and the visibility state machine keeps it current
-   * (a Host request taking over the form clears it).
-   */
-  readonly manual: boolean
 }
 
 /**
  * Build an interaction for one session.
  *
  * @param sessionId - the conversation the form belongs to.
- * @param manual - true when a chip opened the form (no request behind it).
  */
-export function credentialFormInteraction(sessionId: string, manual: boolean): CredentialFormInteraction {
+export function credentialFormInteraction(sessionId: string): CredentialFormInteraction {
   nextKey += 1
   return {
     kind: 'aishell-credential-form',
     key: `aishell-credential-form:${String(nextKey)}`,
     sessionId: sessionId as SessionId,
-    manual,
   }
 }
 
@@ -87,13 +78,3 @@ export function credentialFormInteraction(sessionId: string, manual: boolean): C
 export function isCredentialForm(value: unknown): value is CredentialFormInteraction {
   return (value as { kind?: unknown } | null | undefined)?.kind === 'aishell-credential-form'
 }
-
-/**
- * Route the Host exposes to abandon a pending credential request.
- *
- * Sits with the other credential routes: `clear`, `reset`, and this one all end
- * a credential state, and keeping them together is what makes the route table
- * readable. Without it a person who does not want to enter credentials would
- * leave the blocked tool call waiting until the turn ended.
- */
-export const DISMISS_ROUTE = 'api/aishell/credentials/dismiss'

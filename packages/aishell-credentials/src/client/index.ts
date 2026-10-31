@@ -11,7 +11,7 @@
  *
  * There is no Settings section any more: the form is the one credential
  * surface, opened either by a chip click (the visibility state machine's
- * manual posture) or by an MCP call blocked on credentials (the Host-mirrored
+ * manual posture) or by a tool call blocked on credentials (the Host-mirrored
  * posture). Both render the same component in `conversation.composer`.
  *
  * @module @huaweidevtools/aishell-dsh-client-credentials/client
@@ -35,7 +35,11 @@ import type { CredentialStatus, SaveVerdict } from './credential-status.ts'
 import { AishellAccountHint, type AishellAccountHintInjected } from './AishellAccountHint.tsx'
 import { AishellHeroChip, type AishellHeroChipInjected } from './AishellHeroChip.tsx'
 import { CredentialRequestForm, type CredentialRequestFormInjected } from './CredentialRequestForm.tsx'
-import { DISMISS_ROUTE, isCredentialForm } from './CredentialFormInteraction.ts'
+import { isCredentialForm } from './CredentialFormInteraction.ts'
+import { decodeRequest } from '../form-request.ts'
+import { startBrowserLogin as startLogin } from './login-flow.ts'
+import { installSpinnerStyles } from './spinner.ts'
+import type { CredentialPrefill } from '../prefill.ts'
 import { createCredentialFormVisibility } from './credential-form-visibility.ts'
 import { installChipStyles } from './huawei-mark.ts'
 import { NS, zh, en, type AishellLocaleKey } from './locales.ts'
@@ -45,8 +49,10 @@ interface AishellSettings {
   readonly credentialsStored?: boolean
   readonly accessKeyIdHint?: string
   readonly lastError?: string
-  /** Session waiting for credentials, or `''` when none is. See the Host half. */
-  readonly credentialRequestSession?: string
+  /** A pending request to open the form; JSON `{ token, sessionId }`, or `''`. */
+  readonly credentialFormRequest?: string
+  /** How the last browser login ended; JSON, or `''`. Carries no credential. */
+  readonly loginOutcome?: string
 }
 
 /** Host entry id (= settings namespace) this page reads status from. */
@@ -61,21 +67,10 @@ const AISHELL_CREDENTIALS_NS = 'aishell-client-credentials'
 const CREDENTIALS_ROUTE = 'api/aishell/credentials'
 /** Clear route; the Host's fetch registry has no DELETE, so clearing is a POST. */
 const CLEAR_ROUTE = 'api/aishell/credentials/clear'
-/**
- * The MCP server's own credential store, cleared through the ops-deploy
- * plugin's route.
- *
- * Clearing is a two-store operation: this plugin's store (CLEAR_ROUTE) and the
- * MCP server's, which keeps its own copy scoped to this client. Only the first
- * existed until the scope work made the second reachable, and the half-cleared
- * state it left — the chip showing "no credentials" while cloud calls still
- * worked — is the bug this fixes.
- *
- * An absolute host route owned by another package, reached the same way the
- * permission-mode route already is: by URL, not by import.
- */
-const SERVER_CREDENTIALS_ROUTE = 'api/aishell/credentials/reset'
-
+/** Cancel route; names the request token the person declined. */
+const CANCEL_ROUTE = 'api/aishell/credentials/cancel'
+/** Prefill route; returns the values the host's environment already holds. */
+const PREFILL_ROUTE = 'api/aishell/credentials/prefill'
 /**
  * POST one JSON body to a Host credential route and read back its verdict.
  * A non-JSON or unreadable body is reported as a transport failure rather than
@@ -102,7 +97,7 @@ async function postJson(route: string, t: (key: AishellLocaleKey) => string, bod
 /**
  * Store one credential through the Host route.
  *
- * Both ways the form comes up — a chip click and a blocked MCP call — go
+ * Both ways the form comes up — a chip click and a blocked tool call — go
  * through this, so there is exactly one body shape for the credential route.
  *
  * An absent SecurityToken is omitted rather than sent empty: the Host reads an
@@ -113,54 +108,61 @@ function saveCredential(
   t: (key: AishellLocaleKey) => string,
   accessKeyId: string,
   secretAccessKey: string,
-  securityToken?: string,
+  securityToken: string | undefined,
+  requestToken: string | undefined,
 ): Promise<SaveVerdict> {
   return postJson(CREDENTIALS_ROUTE, t, {
     accessKeyId,
     secretAccessKey,
     ...(securityToken === undefined ? {} : { securityToken }),
+    // Names the request this submit answers, so the host settles the call that
+    // asked rather than whatever happens to be pending.
+    ...(requestToken === undefined ? {} : { requestToken }),
   })
 }
 
 /**
- * Clear both credential stores, reporting the first failure.
+ * Clear the stored credentials.
  *
- * The order matters: this plugin's store goes first, because it is the one
- * whose absence *stops* the chat from authenticating. A failure there leaves
- * both stores intact (nothing cleared, nothing to misreport). A failure on the
- * second leaves a state the user can still act on — no credentials locally, a
- * server copy that a second attempt or a server restart will clear — which is
- * why the message names which half failed rather than saying "clear failed".
- *
- * The second store is best-effort by design: if the MCP server is unreachable
- * or older than `credential/reset`, the local clear has already succeeded and
- * saying so is more accurate than reporting the whole action as failed.
+ * One store, one write: the credentials live in the host's keyring and nowhere
+ * else, so this is the local clear and its failure is the only one there is to
+ * report.
  *
  * @param t - the form's translator; the failure copy is user-visible.
  */
 async function clearBothStores(t: (key: AishellLocaleKey, params?: Record<string, unknown>) => string): Promise<SaveVerdict> {
-  const local = await postJson(CLEAR_ROUTE, t)
-  if (!local.ok) return local
+  return postJson(CLEAR_ROUTE, t)
+}
 
+/**
+ * Read the credential prefills the host has in its environment.
+ *
+ * Failure is not an event: a host with nothing in its environment answers an
+ * empty object, and a route that cannot be reached answers `{}` too, because a
+ * form that starts empty is exactly the behaviour before this existed.
+ *
+ * @returns the prefills, or an empty object.
+ */
+async function readPrefill(): Promise<CredentialPrefill> {
   try {
-    const response = await fetch(SERVER_CREDENTIALS_ROUTE, { method: 'POST' })
-    if (!response.ok) {
-      const body = await response.json() as { error?: unknown }
-      return {
-        ok: false,
-        error: typeof body.error === 'string'
-          ? body.error
-          : t('error.clear.serverFailed', { status: String(response.status) }),
+    const response = await fetch(PREFILL_ROUTE, { headers: { accept: 'application/json' } })
+    if (!response.ok) return {}
+    const body = await response.json() as Partial<CredentialPrefill>
+    // A half pair is no pair, the same rule the host applies: one field filled
+    // and the other empty would submit an incomplete credential.
+    return typeof body.accessKeyId === 'string' && body.accessKeyId !== ''
+      && typeof body.secretAccessKey === 'string' && body.secretAccessKey !== ''
+      ? {
+        accessKeyId: body.accessKeyId,
+        secretAccessKey: body.secretAccessKey,
+        ...(typeof body.securityToken === 'string' && body.securityToken !== ''
+          ? { securityToken: body.securityToken }
+          : {}),
       }
-    }
-  } catch (error) {
-    return {
-      ok: false,
-      error: t('error.clear.serverUnreachable') +
-        (error instanceof Error ? error.message : String(error)),
-    }
+      : {}
+  } catch {
+    return {}
   }
-  return { ok: true }
 }
 
 /** Required services. */
@@ -177,6 +179,10 @@ export function apply(ctx: ClientContext): void {
   // per-component installer would contend for the same dedupe key. Owning it
   // on this fiber is also what makes a reload pick up an edited rule.
   installChipStyles(ctx)
+  // The waiting card's spinner needs `@keyframes`, which no inline style can
+  // express. Installed the same way as the chip sheet, and for the same
+  // reload-safety reasons — see `./spinner.ts`.
+  installSpinnerStyles(ctx)
 
   const form = ctx.configForms.get<AishellSettings>(AISHELL_CREDENTIALS_NS)
   // Presence + verdict the form and the chips report: the Host-written
@@ -203,6 +209,14 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => form.subscribe(derive), 'aishell-credentials: credential presence')
   derive()
 
+  // The last browser login's outcome, as the Host wrote it. A store rather
+  // than a plain read because the form has to react when it changes — the
+  // credential lands minutes after the login starts, with no request pending.
+  const loginOutcome = createSnapshotStore<string>(form.getSnapshot().value?.loginOutcome ?? '')
+  ctx.effect(() => form.subscribe(() => {
+    loginOutcome.set(form.getSnapshot().value?.loginOutcome ?? '')
+  }), 'aishell-credentials: login outcome')
+
   // Publish (and withdraw) the pending interaction the chain selects on. The
   // decision lives in `CredentialFormVisibility`, which is unit-tested: a
   // missed withdrawal leaves the form on screen with nothing throwing.
@@ -211,16 +225,56 @@ export function apply(ctx: ClientContext): void {
     (interaction) => publishCredentialForm(interaction, () => Promise.resolve()),
   )
 
-  // The Host pushes the waiting session id through the settings document —
-  // the push channel this package already has — and the state machine turns
-  // it into the interaction the composer renders from, alongside the chips'
-  // manual open/close.
-  const syncCredentialForm = (): void => {
-    visibility.sync(form.getSnapshot().value?.credentialRequestSession ?? '')
+  // Host-initiated opens. `aishell__auth` writes a request into this entry's
+  // config when it finds no usable credential; the document is the only channel
+  // the host has into the browser, so this is where that request arrives.
+  //
+  // The token is what makes a second request distinguishable from the first: a
+  // person who cancelled must see the form again when a later call asks, and a
+  // boolean would look identical to the request they already acted on.
+  /** The last request the browser acted on, so a re-read is not a re-open. */
+  let lastRequestToken: string | undefined
+  /**
+   * The token of the request this form is currently answering, if any.
+   *
+   * A chip-opened form has none: nothing asked for it, so a cancel must not
+   * report one — a submit or cancel names a request, and there is no request to
+   * name.
+   */
+  let pendingRequestToken: string | undefined
+
+  const applyFormRequest = (): void => {
+    const request = decodeRequest(form.getSnapshot().value?.credentialFormRequest)
+    if (request === undefined || request.token === lastRequestToken) return
+    lastRequestToken = request.token
+    pendingRequestToken = request.token
+    visibility.open(request.sessionId)
+    // A submit answers by re-reading the store, so the token is dropped once
+    // the form closes.
   }
-  ctx.effect(() => form.subscribe(syncCredentialForm), 'aishell-credentials: credential form visibility')
-  syncCredentialForm()
+
+  ctx.effect(() => form.subscribe(applyFormRequest), 'aishell-credentials: form requests')
+  applyFormRequest()
+
   ctx.effect(() => () => { visibility.dispose() }, 'aishell-credentials: credential form teardown')
+
+  /**
+   * Record a cancel against the request it belongs to.
+   *
+   * Only when this form was opened by a request: a chip-opened form has no
+   * request behind it, and recording a cancel for one would make the *next*
+   * `auth` call believe the person refused a question nobody asked.
+   */
+  const cancelRequest = (): void => {
+    const token = pendingRequestToken
+    pendingRequestToken = undefined
+    if (token === undefined) return
+    void fetch(CANCEL_ROUTE, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token }),
+    }).catch(() => { /* the form still closes; the host simply keeps asking */ })
+  }
 
   // Account hint chip under the composer — shows the account name the Host's
   // IAM verification wrote so the user sees which account their chat is signed
@@ -291,17 +345,16 @@ export function apply(ctx: ClientContext): void {
       isCredentialForm(pendingInteraction) ? pendingInteraction : null,
     locale: NS,
     inject: (): CredentialRequestFormInjected => ({
-      hooks: { credentials: status },
-      save: (ak, sk, token) => saveCredential(t, ak, sk, token),
+      hooks: { credentials: status, loginOutcome },
+      save: (ak, sk, token) => saveCredential(t, ak, sk, token, pendingRequestToken),
+      readPrefill: () => readPrefill(),
+      // Probed on every open rather than remembered: whether the callback can
+      // arrive depends on the network between this browser and the host, which
+      // changes without notice. See `./login-flow.ts`.
+      startBrowserLogin: () => startLogin(),
       clear: () => clearBothStores(t),
-      // Settling without credentials: tell the Host, which clears the pending
-      // flag and fails the blocked call with a readable message. Ending it here
-      // would leave the tool call waiting for an answer that will never come.
-      // With no call waiting this is a safe no-op (the Host's settle only
-      // clears fields), and the manual form never reaches it — the component
-      // routes a manual cancel through closeManual instead.
-      dismiss: () => { void fetch(DISMISS_ROUTE, { method: 'POST' }) },
-      closeManual: () => { visibility.close() },
+      close: () => { visibility.close() },
+      cancel: () => { cancelRequest(); visibility.close() },
     }),
   }, CredentialRequestForm)), 'aishell-credentials: credential form')
 }

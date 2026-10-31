@@ -84,7 +84,7 @@ knowing before changing either:
 dsh plugin --profile <name> add @huaweidevtools/aishell-dsh-base
 
 # A single plugin, when you want to compose your own profile.
-dsh plugin --profile <name> add @huaweidevtools/aishell-dsh-ops-deploy
+dsh plugin --profile <name> add @huaweidevtools/aishell-dsh-deploy
 ```
 
 Every plugin package declares its own `cordis.patch.yml` and a matching
@@ -93,14 +93,14 @@ loader rather than landing as an inert dependency.
 
 ### Pin the DSH dependency while its `latest` tag lags
 
-Every plugin accepts exactly the four vetted DSH hosts (see
+Every plugin accepts exactly the vetted DSH hosts (see
 [DSH version compatibility](#dsh-version-compatibility)), but the `latest`
-dist-tag on `@deepseek-ai/dsh-base` and `@deepseek-ai/dsh-mcp-client` still
-points at `0.0.1-rc.1`, which the enumeration excludes. A plain install
-therefore resolves the `aishell-dsh-base` peer to a version it cannot use, and
-npm reports `ERESOLVE overriding peer dependency` for each plugin. The vetted
-builds are published — only the tag is behind — so name the version once and
-the warnings disappear:
+dist-tag on `@deepseek-ai/dsh-base` still points at `0.0.1-rc.1`, which the
+enumeration excludes. A plain install therefore resolves the `aishell-dsh-base`
+peer to a version it cannot use, and npm reports
+`ERESOLVE overriding peer dependency` for each plugin. The vetted builds are
+published — only the tag is behind — so name the version once and the warnings
+disappear:
 
 ```sh
 npm install @deepseek-ai/dsh-base@0.2.1-rc.2

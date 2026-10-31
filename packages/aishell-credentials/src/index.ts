@@ -29,12 +29,59 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import { createCredentialsStore, type CredentialsStore } from '@huaweidevtools/aishell-dsh-credentials-store'
-import { sign } from '@huaweidevtools/aishell-dsh-credentials-store/signer'
+import {
+  clearCredentials,
+  hasStoredPair,
+  readStoredPair,
+  writeHuaweiCloud,
+} from '@huaweidevtools/aishell-dsh-credentials-store/accounts'
+import { verifyCredentials as verifyHuaweiCredentials } from '@huaweidevtools/aishell-dsh-credentials-store/verify'
+import { registerAuthTool } from './auth-tool.ts'
+import { FORM_REQUEST_FIELD, formRequest, type PendingFormRequest } from './form-request.ts'
+import { encodeOutcome, LOGIN_OUTCOME_FIELD } from './login-status.ts'
+import { createLoginFlow } from './out-of-band/flow.ts'
+import { LOGIN_CANCEL_PATH, LOGIN_START_PATH, createLoginRoutes } from './out-of-band/routes.ts'
+import { PREFILL_PATH, readEnvPrefill } from './prefill.ts'
 import {
   createCredentialReconciler,
   type RecordStatus,
   type StatusOp,
 } from './reconcile.ts'
+
+/**
+ * Read the request token out of a save body.
+ *
+ * Parsed leniently: the route validates the body itself and answers 400 for a
+ * malformed one, so this only has to avoid throwing on the way past. A missing
+ * or unreadable token means "not an answer to a request", which is the right
+ * behaviour for a chip-opened form.
+ *
+ * @param body - the raw request body.
+ */
+function readRequestToken(body: string): string | undefined {
+  try {
+    const parsed = JSON.parse(body) as { requestToken?: unknown } | null
+    const token = parsed?.requestToken
+    return typeof token === 'string' && token !== '' ? token : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The host process's environment.
+ *
+ * Reached through a narrow cast rather than a typed `process`: this package
+ * compiles without Node type definitions, so `process` is not in scope. The
+ * host always has it; `{}` is the shape a build without one falls back to, and
+ * an empty environment simply yields no prefill.
+ *
+ * @returns the environment, or an empty object when there is none.
+ */
+function runtimeEnv(): Record<string, string | undefined> {
+  const holder = globalThis as { process?: { env?: Record<string, string | undefined> } }
+  return holder.process?.env ?? {}
+}
 
 /** Plugin config — non-secret status the browser half reads. */
 export interface Config {
@@ -45,15 +92,28 @@ export interface Config {
   /** Readable verification failure the client form displays; set when the IAM check rejects. */
   lastError: Volatile<string>
   /**
-   * Session waiting for credentials, or `''` when none is.
+   * A pending request to open the credential form, or `''`.
    *
-   * The session id rather than a boolean because the browser needs both facts
-   * and they arrive together: "show the form" and "show it in this
-   * conversation". `conversation.composer` is session-scoped, so a form without
-   * a session has nowhere to render. Empty string rather than `undefined` so
-   * the setting stays one string type across the wire.
+   * Written by `aishell__auth` when it finds no credentials; read by the
+   * browser half, which opens the form in the named session. A JSON token plus
+   * session id — see `./form-request.ts` for why it is a token and not a
+   * boolean, and why it travels the settings document rather than the fetch
+   * channel.
    */
-  credentialRequestSession: Volatile<string>
+  credentialFormRequest: Volatile<string>
+  /**
+   * How the last browser login ended, or `''` when none has.
+   *
+   * Written by the host when the credential arrives and is stored; read by the
+   * browser half, which shows the outcome and stops waiting. An outcome is
+   * recorded rather than returned because the person may spend minutes at the
+   * cloud, and an HTTP request held open that long is one a proxy will cut —
+   * see `./out-of-band/flow.ts`.
+   *
+   * JSON, not several fields, so the browser half never observes a half-written
+   * outcome. Carries no credential: only a kind and a name or a message.
+   */
+  loginOutcome: Volatile<string>
 }
 
 /**
@@ -65,52 +125,9 @@ export const Config = z.object({
   credentialsStored: z.boolean().default(false).volatile(),
   accessKeyIdHint: z.string().default('').volatile(),
   lastError: z.string().default('').volatile(),
-  credentialRequestSession: z.string().default('').volatile(),
+  credentialFormRequest: z.string().default('').volatile(),
+  loginOutcome: z.string().default('').volatile(),
 })
-
-/** Credential store account names for Huawei Cloud credentials. */
-const AK_ACCOUNT = 'HW_ACCESS_KEY'
-const SK_ACCOUNT = 'HW_SECRET_KEY'
-const TOKEN_ACCOUNT = 'HW_SECURITY_TOKEN'
-
-/**
- * What the credential form collects, as the asking package expects it back.
- *
- * Declared here rather than imported from `aishell-ops-deploy`: the two
- * packages communicate over a Cordis event, not an import (see the event
- * declaration below), and the form has no business depending on the MCP
- * plugin's types. The shape is the contract; both sides state it.
- *
- * No region: the credential store holds none, and the region belongs to
- * whoever is calling. The asking package adds its own when the answer reaches
- * it.
- */
-interface SuppliedCredentials {
-  readonly ak: string
-  readonly sk: string
-  /** Present only for STS credentials. */
-  readonly securityToken?: string
-}
-
-declare module '@deepseek-ai/cordis' {
-  interface Events {
-    /**
-     * The MCP server asked for credentials and the store has none: show the
-     * form, and call `settle` when the person is done.
-     *
-     * Declared (not imported) on both sides because it is the whole interface
-     * between the credentials UI and the MCP plugin — the same shape the
-     * permission switch's route uses, one step less direct.
-     *
-     * @mode emit
-     */
-    'aishell/credential-request'(request: {
-      readonly settle: (credentials: SuppliedCredentials | undefined) => void
-      readonly signal: AbortSignal | undefined
-      readonly sessionId: string | undefined
-    }): void
-  }
-}
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
@@ -130,23 +147,19 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-/** IAM endpoint host. */
-const IAM_HOST = 'iam.myhuaweicloud.com'
-
 /** Route the browser half reads status from and saves credentials to. */
 const CREDENTIALS_PATH = '/api/aishell/credentials'
 /** Route the browser half clears credentials through (fetch routes have no DELETE). */
 const CLEAR_PATH = '/api/aishell/credentials/clear'
 
 /**
- * Route the browser calls to decline the credential form.
+ * Route the browser calls when the person cancels the credential form.
  *
- * Separate from `clear`: clearing removes stored credentials, while this ends a
- * request without touching the store — a person who already has credentials for
- * something else, or who would rather fill them in later, must be able to
- * say "not now" without wiping anything.
+ * Separate from `clear`: cancelling says "not now" without touching the store.
+ * What it does record is the cancel itself, so the next `auth` call can tell an
+ * unanswered request from a refused one and stop asking.
  */
-const DISMISS_PATH = '/api/aishell/credentials/dismiss'
+const CANCEL_PATH = '/api/aishell/credentials/cancel'
 
 /** Largest credential body accepted; a real payload is well under 1 KiB. */
 const MAX_BODY_BYTES = 8 * 1024
@@ -163,35 +176,50 @@ interface SaveResult {
 /**
  * Verify credentials against Huawei Cloud IAM and return the account name.
  *
- * Calls `GET https://iam.myhuaweicloud.com/v3/auth/domains` signed with the
- * AK/SK (and SecurityToken if present — STS temporary credentials carry the
- * same full IAM scope as the permanent credential that minted them). A 200
- * proves the credentials are valid and returns the domain (account) name;
- * a 401/403 rejects them.
+ * Delegates to the shared `verify` module, so the form, the ops `auth` tool
+ * and anything else that asks "are these credentials valid?" get the same
+ * answer from the same endpoint (profile: `GET /v3/projects`, with the account
+ * name read best-effort from `/v3/auth/domains`).
  *
- * @returns the account name (domain name).
+ * ## Why not a local domains-only call
+ *
+ * This used to call `/v3/auth/domains` directly, because the only fact this
+ * route needed was the account name shown in the composer chip. That made it a
+ * second, narrower notion of validity: `/v3/projects` rejects a credential with
+ * no visible project, while `/v3/auth/domains` accepts it — so the form said
+ * "saved" for credentials the tools would then refuse. One verifier removes
+ * that gap, and the project list it returns is exactly what a caller needs
+ * before planning a deployment.
+ *
+ * ## The region
+ *
+ * IAM is global: the region only routes to a regional replica and does not
+ * scope the result. The chip's copy is fixed at `cn-north-4` for routing
+ * purposes rather than configured, because verification must succeed even
+ * before a person has chosen a region — and because a wrong region here would
+ * report "invalid credentials" for what is really a typo'd region setting
+ * elsewhere.
+ *
+ * @returns the account name (domain name), falling back to the account id.
  * @throws Error with a user-readable message when verification fails.
  */
 async function verifyCredentials(ak: string, sk: string, securityToken?: string): Promise<string> {
-  const path = '/v3/auth/domains'
-  const signed = sign('GET', IAM_HOST, path, {}, '', { ak, sk, ...(securityToken ? { securityToken } : {}) })
-  const resp = await fetch(`https://${IAM_HOST}${path}`, { headers: { ...signed } })
-  if (resp.status === 401) {
-    throw new Error('Credential verification failed: Huawei Cloud returned 401. Check the Access Key, Secret Key, and Security Token.')
-  }
-  if (resp.status === 403) {
-    throw new Error('Credential verification failed: this credential cannot read IAM (403).')
-  }
-  if (!resp.ok) {
-    throw new Error(`Credential verification failed: Huawei Cloud returned ${resp.status}.`)
-  }
-  const body = await resp.json() as { domains?: Array<{ name?: string }> }
-  const name = body.domains?.[0]?.name
-  if (!name) {
-    throw new Error('Credential verified, but Huawei Cloud returned no account name.')
-  }
-  return name
+  const result = await verifyHuaweiCredentials(
+    { ak, sk, ...(securityToken === undefined ? {} : { securityToken }) },
+    { region: VERIFY_REGION },
+  )
+  if (!result.ok) throw new Error(result.message)
+  return result.account.name
 }
+
+/**
+ * Region used to route the verification call.
+ *
+ * Not a setting: see {@link verifyCredentials}. Any region replica answers the
+ * same question.
+ */
+const VERIFY_REGION = 'cn-north-4'
+
 
 /** One JSON error response the browser half renders verbatim. */
 function jsonError(status: number, message: string): Response {
@@ -230,9 +258,10 @@ export interface CredentialRoutesDeps {
   /** Reads the cached account-name hint for the status response. */
   readonly hint: () => string
   /**
-   * Announces that the stored credentials changed, so consumers that hold a
-   * snapshot of them (the MCP subprocess env) can rebuild. Called only after
-   * the store actually changed — a rejected save stores nothing and stays silent.
+   * Announces that the stored credentials changed, so consumers that cached
+   * something derived from them (a resolved account identity, a sandbox key)
+   * can drop it. Called only after the store actually changed — a rejected save
+   * stores nothing and stays silent.
    */
   readonly notifyChanged: () => void
 }
@@ -256,7 +285,7 @@ export function createCredentialRoutes(deps: CredentialRoutesDeps): {
     // Status only. This view has no slot a secret could ride in.
     get: (): Promise<Response> => Promise.resolve(Response.json(
       {
-        configured: Boolean(store.get(AK_ACCOUNT) && store.get(SK_ACCOUNT)),
+        configured: hasStoredPair(store),
         accountName: hint(),
       },
       { headers: { 'cache-control': 'no-store' } },
@@ -286,15 +315,16 @@ export function createCredentialRoutes(deps: CredentialRoutesDeps): {
       }
 
       try {
-        // The complete set is written together, so a rotation can never leave
-        // one half of a previous credential pair behind.
-        store.delete(AK_ACCOUNT)
-        store.delete(SK_ACCOUNT)
-        store.delete(TOKEN_ACCOUNT)
-        store.set(AK_ACCOUNT, ak)
-        store.set(SK_ACCOUNT, sk)
-        // A save without a token removes a previously stored one.
-        if (token) store.set(TOKEN_ACCOUNT, token)
+        // One write for the whole pair. The store keeps a single record, so
+        // this is one atomic operation: a rotation can never leave one half of
+        // a previous pair behind, and a reader can never catch the two mid-way.
+        // A save without a token replaces the previous one rather than
+        // inheriting it.
+        writeHuaweiCloud(store, {
+          ak,
+          sk,
+          ...(token === undefined ? {} : { securityToken: token }),
+        })
       } catch (error) {
         const message = `Credential verified, but storing it failed: ${error instanceof Error ? error.message : String(error)}`
         recordStatus([{ op: 'set', path: ['lastError'], value: message }])
@@ -312,9 +342,7 @@ export function createCredentialRoutes(deps: CredentialRoutesDeps): {
 
     // Fetch routes have no DELETE, so clearing is a POST.
     clear: (): Promise<Response> => {
-      store.delete(AK_ACCOUNT)
-      store.delete(SK_ACCOUNT)
-      store.delete(TOKEN_ACCOUNT)
+      clearCredentials(store)
       recordStatus([
         { op: 'set', path: ['credentialsStored'], value: false },
         { op: 'unset', path: ['accessKeyIdHint'] },
@@ -330,6 +358,7 @@ export const name = 'aishell-client-credentials'
 export const inject = ['settings', 'connection']
 
 export function apply(ctx: Context, config: Config): void {
+  // One store, against the namespace every plugin in this set shares.
   const store: CredentialsStore = createCredentialsStore()
   // Settings namespace of this entry is the Loader row id; absent when mounted
   // without the Loader, where there is no profile document to record status in.
@@ -357,6 +386,15 @@ export function apply(ctx: Context, config: Config): void {
   // value. The catch below therefore puts the mirror back.
   let recordedStored = config.credentialsStored.get() === true
   let recordedHint: string | null = config.accessKeyIdHint.get() || null
+
+  /**
+   * The form request a tool call is currently blocked on.
+   *
+   * Held here rather than read from the document: the answer arrives over the
+   * credential and cancel routes, and those need the same object the tool is
+   * awaiting.
+   */
+  let pendingForm: PendingFormRequest | undefined
 
   /** Apply one batch of ops to the mirror. */
   const mirrorOps = (ops: readonly StatusOp[]): void => {
@@ -413,73 +451,26 @@ export function apply(ctx: Context, config: Config): void {
   // check, which could not see credentials written after boot and never
   // reached its verify branch on the boot where `credentialsStored` flipped.
   const reconciler = createCredentialReconciler({
-    store,
     verify: verifyCredentials,
     recordStatus,
     readStored: () => recordedStored,
     readHint: () => recordedHint,
-    accounts: { accessKey: AK_ACCOUNT, secretKey: SK_ACCOUNT, securityToken: TOKEN_ACCOUNT },
+    readPair: () => readStoredPair(store),
   })
 
   // ── The credential form ──────────────────────────────────────────────────
   //
-  // ops-deploy emits `aishell/credential-request` when the MCP server asks for
-  // credentials and the store has none. We show the form (by pushing the
-  // pending flag the browser half renders from) and settle the prompt when the
-  // person is done — including when they cancel, which must not leave the tool
-  // call waiting forever.
+  // The form is opened by the chips, from the browser. Nothing on the host side
+  // pushes it open any more: there is no tool call that blocks waiting for
+  // credentials, so there is no request to mirror and nothing to settle.
   //
-  // The settle callback is kept here rather than passed through the settings
-  // document: a function cannot ride a settings write, and the browser half has
-  // no need for it — it answers over the ordinary credential route, and this
-  // listener is what turns that answer into the tool call's result.
-  let settlePrompt: ((credentials: SuppliedCredentials | undefined) => void) | undefined
-
-  /**
-   * End the open form, if any: clear the flag the browser renders from and
-   * hand the credential back to the waiting call.
-   */
-  const settleCredentialForm = (credentials: SuppliedCredentials | undefined): void => {
-    const settle = settlePrompt
-    settlePrompt = undefined
-    recordStatus([{ op: 'set', path: ['credentialRequestSession'], value: '' }])
-    settle?.(credentials)
-  }
-
-  ctx.effect(() => ctx.on('aishell/credential-request', (request) => {
-    // Supersede any form already up: the newest request is the live call, and
-    // the older one has already been released by its own signal.
-    settlePrompt?.(undefined)
-    settlePrompt = request.settle
-    recordStatus([
-      { op: 'set', path: ['credentialRequestSession'], value: request.sessionId ?? '' },
-    ])
-
-    // A cancelled call takes the form down with it.
-    request.signal?.addEventListener('abort', () => {
-      if (settlePrompt === request.settle) settleCredentialForm(undefined)
-    }, { once: true })
-  }), 'aishell-credentials: credential form requests')
-
-  // Resume the waiting call once the person has stored credentials. The form
-  // answers over the ordinary credential route, which saves to the keyring and
-  // then announces the change — so this is where the tool call learns there is
-  // now something to sign with.
-  //
-  // No region travels here: this package stores none, and the prompt adds its
-  // own on the way back to the tool call.
-  ctx.effect(() => ctx.on('aishell/credentials-updated', () => {
-    if (settlePrompt === undefined) return
-    const ak = store.get(AK_ACCOUNT)
-    const sk = store.get(SK_ACCOUNT)
-    if (!ak || !sk) return
-    const securityToken = store.get(TOKEN_ACCOUNT)
-    settleCredentialForm({
-      ak,
-      sk,
-      ...(securityToken === undefined ? {} : { securityToken }),
-    })
-  }), 'aishell-credentials: resume the waiting call')
+  // What used to be here was that channel — an `aishell/credential-request`
+  // event, a settle callback that handed the collected pair back to the waiting
+  // call, and a `credentialRequestSession` status field the browser watched.
+  // All of it existed to bridge a tool call to a browser form. Its only
+  // producer was the MCP client plugin, which no longer exists, so the whole
+  // path was dead — and dead paths that carry secrets are worse than dead code:
+  // they are the shape of a future leak. Removed rather than left dormant.
 
   // One registration per path: the route registry keys on the path and holds a
   // method set, so GET and POST on the same path must share one entry. The GET
@@ -490,10 +481,187 @@ export function apply(ctx: Context, config: Config): void {
     path: CREDENTIALS_PATH,
     methods: ['GET', 'POST'],
     requestBody: 'buffered',
-    fetch: (request: Request): Promise<Response> => (
-      request.method === 'GET' ? (reconciler.reconcile(), routes.get()) : routes.save(request)
-    ),
+    fetch: async (request: Request): Promise<Response> => {
+      if (request.method === 'GET') return (reconciler.reconcile(), routes.get())
+      // The body is read here and handed on, because it names the request this
+      // submit answers: a save that arrives without one came from a
+      // chip-opened form, which nobody is waiting on.
+      //
+      // `request.text()` rather than a JSON parse: the route validates the body
+      // itself and answers 400 for a malformed one, so parsing here would only
+      // duplicate that check. The token is read aloud from the same bytes.
+      const body = await request.text()
+      const requestToken = readRequestToken(body)
+      const response = await routes.save(new Request(request.url, {
+        method: 'POST',
+        headers: request.headers,
+        body,
+      }))
+      // An accepted save means the person submitted. The tool re-reads the
+      // store and verifies; a rejected pair leaves the wait open, and the
+      // tool's loop reopens the form for a corrected one.
+      if (response.ok && requestToken !== undefined
+        && pendingForm !== undefined && pendingForm.request.token === requestToken) {
+        const pending = pendingForm
+        pendingForm = undefined
+        pending.settle({ kind: 'submitted' })
+      }
+      return response
+    },
   }), 'aishell-credentials: credentials route')
+
+  // Cancelling a form request. The token names which request was cancelled —
+  // the person may have cancelled one that has since been superseded, and
+  // recording the wrong one would silence a request nobody answered.
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: CANCEL_PATH,
+    methods: ['POST'],
+    requestBody: 'buffered',
+    fetch: async (request: Request): Promise<Response> => {
+      let body: unknown
+      try {
+        body = await request.json()
+      } catch {
+        return Response.json({ ok: false, error: 'Request body is not valid JSON.' }, { status: 400 })
+      }
+      const token = (body as { token?: unknown } | null | undefined)?.token
+      if (typeof token !== 'string' || token === '') {
+        return Response.json({ ok: false, error: 'token is required.' }, { status: 400 })
+      }
+      // Only the request the token names is settled. A cancel for a form that
+      // has already been superseded must not end the one the person is
+      // currently looking at — the browser can deliver them out of order after
+      // a reconnect.
+      if (pendingForm !== undefined && pendingForm.request.token === token) {
+        const pending = pendingForm
+        pendingForm = undefined
+        pending.settle({ kind: 'cancelled' })
+      }
+      return Response.json({ ok: true })
+    },
+  }), 'aishell-credentials: cancel route')
+
+  // Environment prefills for the form. Read once per open, never persisted:
+  // the values go host -> page and nowhere else. See `./prefill.ts` for why
+  // this is a route rather than something the browser reads itself.
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: PREFILL_PATH,
+    methods: ['GET'],
+    requestBody: 'buffered',
+    fetch: () => Promise.resolve(Response.json(readEnvPrefill(runtimeEnv()) ?? {},
+      {
+        headers: { 'cache-control': 'no-store' },
+      },
+    )),
+  }), 'aishell-credentials: prefill route')
+
+  // ── Browser login ────────────────────────────────────────────────────────
+  //
+  // The out-of-band flow: the cloud posts a credential straight to a loopback
+  // socket on this machine, so the flow has to be the host's — it binds the
+  // socket, fetches the provider's callback plan, verifies the credential and
+  // stores it. The browser half only opens the URL and watches for the outcome.
+  //
+  // Why it is offered at all: a person signing in with a browser never has to
+  // find their way to a console and copy a key. Why it may not be: the
+  // callback goes to `127.0.0.1` as resolved by *the browser's* machine, so
+  // this only works when the browser and the host are the same machine. That
+  // is not knowable from either side — an SSH-forwarded session makes a
+  // distant browser look local to the host and a distant host look local to
+  // the page — so the browser half proves it with a probe instead of
+  // inferring it. See `./out-of-band/listener.ts`.
+  /**
+   * Announces that the stored credentials changed, so consumers that cached
+   * something derived from them drop it.
+   *
+   * Declared before the flow because `recordOutcome` is where a successful
+   * login is known, and that is the point at which the store has just changed.
+   */
+  const announceCredentialsChanged = (): void => { ctx.emit('aishell/credentials-updated') }
+
+  const loginFlow = createLoginFlow({
+    // Verification returns the account name on success and throws otherwise.
+    // The flow treats a throw as the end of the login, so a credential the
+    // cloud rejects is never stored; the name it returns is what the outcome
+    // reports, because the store's own hint lags this write by a reconcile
+    // tick.
+    verify: async (credential) => {
+      return await verifyCredentials(credential.accessKeyId, credential.secretAccessKey, credential.securityToken)
+    },
+    store: (credential) => {
+      writeHuaweiCloud(store, {
+        ak: credential.accessKeyId,
+        sk: credential.secretAccessKey,
+        ...(credential.securityToken === undefined ? {} : { securityToken: credential.securityToken }),
+      })
+      return Promise.resolve()
+    },
+    recordError: (error) => {
+      recordStatus([{ op: 'set', path: ['lastError'], value: error }])
+    },
+    recordOutcome: (outcome) => {
+      recordStatus([{ op: 'set', path: [LOGIN_OUTCOME_FIELD], value: encodeOutcome(outcome) }])
+      if (outcome?.kind !== 'succeeded') return
+
+      // The same status a submitted credential records, because this is the
+      // same event: the store now holds a verified pair. The chip reads
+      // `accessKeyIdHint` for both its label and its "configured" test, so
+      // omitting it left the chip saying "no credentials" over an account that
+      // was already authenticated — until the reconcile loop's next tick,
+      // which is up to thirty seconds later and not a thing to wait for.
+      recordStatus([
+        { op: 'set', path: ['credentialsStored'], value: true },
+        { op: 'set', path: ['accessKeyIdHint'], value: outcome.accountName },
+        { op: 'unset', path: ['lastError'] },
+      ])
+      // A successful login changed the stored credential, so consumers that
+      // cached something derived from it must drop it — the same announcement
+      // a form save makes.
+      announceCredentialsChanged()
+      // The card's job is done, and that is a *tool* fact as much as a UI
+      // one: `aishell__auth` is blocked on the request this form answers, and
+      // the browser half closing the card does not reach it — `close` only
+      // withdraws the interaction. Without settling here the credential would
+      // be stored, the card gone, and the call that asked for it still
+      // waiting until the turn ended.
+      //
+      // The same settle the submit route performs, for the same reason: the
+      // store has just changed, and the tool re-reads it on waking.
+      const pending = pendingForm
+      if (pending !== undefined) {
+        pendingForm = undefined
+        pending.settle({ kind: 'submitted' })
+      }
+    },
+  })
+
+  const loginRoutes = createLoginRoutes({
+    findProvider: loginFlow.findProvider,
+    begin: loginFlow.begin,
+    cancel: loginFlow.cancel,
+    inProgress: loginFlow.inProgress,
+  })
+
+  // One registration per path, like the credential routes above: the registry
+  // keys on the path.
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: LOGIN_START_PATH,
+    methods: ['POST'],
+    requestBody: 'buffered',
+    fetch: loginRoutes.start,
+  }), 'aishell-credentials: browser login start route')
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: LOGIN_CANCEL_PATH,
+    methods: ['POST'],
+    requestBody: 'buffered',
+    fetch: loginRoutes.cancel,
+  }), 'aishell-credentials: browser login cancel route')
+
+  // A login holds a loopback port and a pending promise. Neither should outlive
+  // the plugin: a reload that left the port bound would make the next attempt
+  // fail in a way that looks like the OS refusing a port for no reason.
+  ctx.effect(() => () => { loginFlow.cancel() }, 'aishell-credentials: browser login teardown')
 
   ctx.effect(() => ctx.connection.fetch.register({
     path: CLEAR_PATH,
@@ -506,34 +674,87 @@ export function apply(ctx: Context, config: Config): void {
     fetch: () => { reconciler.resetVerifyBaseline(); return routes.clear() },
   }), 'aishell-credentials: clear route')
 
-  // The person declined to enter credentials. Fail the blocked call now rather
-  // than leaving it waiting for an answer that is not coming.
-  ctx.effect(() => ctx.connection.fetch.register({
-    path: DISMISS_PATH,
-    methods: ['POST'],
-    requestBody: 'buffered',
-    fetch: () => {
-      settleCredentialForm(undefined)
-      return Promise.resolve(Response.json({ ok: true }))
-    },
-  }), 'aishell-credentials: dismiss route')
-
   // Re-derive the status from the store now (boot) and on a timer, so a
   // credential written after boot — the env's `sync-hw-creds` writes the
   // keyring every minute, and the first write can land after this plugin
   // started — surfaces in the UI within the next tick, without a restart.
   //
-  // Steady state costs three keyring reads per tick (AK, SK, and the token),
-  // measured at ~40ms on a Linux KWallet host — not the microseconds a
-  // "kernel syscall" figure would suggest, because `KeyringBackend` builds a
-  // fresh `Entry` per call and that construction dominates the read (~13ms vs
-  // ~2ms). It is a synchronous API, so the tick blocks the event loop.
-  // ~40ms every 30s is ~0.1% of wall clock and well worth the staleness it
-  // removes, but it is not free: raising this frequency is not a cheap knob.
+  // Steady state costs one keyring read per tick (the bundle), measured at
+  // ~13ms on a Linux KWallet host — not the microseconds a "kernel syscall"
+  // figure would suggest, because `KeyringBackend` builds a fresh `Entry` per
+  // call and that construction dominates the read. It is a synchronous API, so
+  // the tick blocks the event loop. ~13ms every 30s is negligible and worth the
+  // staleness it removes, but it is not free: raising this frequency is not a
+  // cheap knob.
   reconciler.reconcile()
   const reconcileTimer = setInterval(reconciler.reconcile, 30_000)
   ctx.effect(() => () => clearInterval(reconcileTimer),
     'aishell-credentials: status reconcile timer')
+
+  // The `auth` tool: verify the stored credentials and report the account.
+  //
+  // It lives here rather than in `aishell-deploy` because it answers a
+  // question this package owns — "is this account authenticated, and as whom?"
+  // — and because the form that collects AK/SK is here. It is registered behind
+  // a soft `tools` injection: a host without a tool registry should lose the
+  // tool, not lose credential management.
+  registerAuthTool(ctx, store, {
+    // Opens the form and returns the promise the tool blocks on. The request
+    // is written into this entry's own settings document, so the browser half
+    // sees it through `configForms`; the submit and cancel routes settle it.
+    requestForm: (sessionId) => {
+      if (ns === undefined) {
+        // No Loader row: there is no document to write and no browser half to
+        // read it, so no form can appear and the tool must fail instead of
+        // waiting for an answer that cannot come.
+        return undefined
+      }
+      // Join the form already up rather than replacing it. Two calls blocked on
+      // credentials are waiting for the same person to fill the same form; a
+      // second one that superseded the first would settle it as `cancelled` and
+      // tell that model the user had refused, which the user never did. The
+      // same reasoning `SandboxKeySource` uses for concurrent key creates.
+      if (pendingForm !== undefined) return pendingForm.outcome
+      const pending = formRequest(sessionId)
+      pendingForm = pending
+      void ctx.settings.mutate(ns, [
+        { op: 'set', path: [FORM_REQUEST_FIELD], value: pending.encoded },
+      ]).catch((error: unknown) => {
+        ctx.logger.warn(error)
+        // The request never reached the browser, so nobody will answer it.
+        // Cleared as well as settled: leaving it in place would make every
+        // later `auth` join an already-settled promise, so each would fail as
+        // "the user cancelled" without a form ever appearing.
+        if (pendingForm === pending) {
+          pendingForm = undefined
+          pending.settle({ kind: 'cancelled' })
+        }
+      })
+      return pending.outcome
+    },
+    // A call that stopped waiting gives the shared request back, so the next
+    // caller starts a fresh form instead of joining a promise nothing will
+    // settle — the bug where a stopped turn left `auth` showing no form at all.
+    //
+    // Settled before it is dropped, because a second call may have joined this
+    // same request: clearing the slot alone would leave that caller awaiting a
+    // promise the submit and cancel routes can no longer reach. The outcome is
+    // `cancelled` because it is the only one that says "this form produced no
+    // credential", which is true however the first caller came to leave.
+    releaseForm: () => {
+      const pending = pendingForm
+      if (pending !== undefined) {
+        pendingForm = undefined
+        pending.settle({ kind: 'cancelled' })
+      }
+      // The login listener goes with it. A stopped turn may have been sitting
+      // on the waiting page, and that page's browser half is gone with the
+      // turn — nothing else will call the cancel route, so the socket would
+      // stay bound for the life of the process. Idempotent: with no login
+      // running this does nothing.
+      loginFlow.cancel()
+    },
+  })
 
   // The browser half renders the credential form; suppress the auto-generated
   // settings page (the namespace must still exist for the status fields the

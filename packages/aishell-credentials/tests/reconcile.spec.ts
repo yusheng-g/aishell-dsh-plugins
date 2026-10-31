@@ -14,14 +14,11 @@
 import { describe, it, expect, vi } from 'vitest'
 import { createCredentialReconciler } from '../src/reconcile.ts'
 import { MemoryBackend } from '@huaweidevtools/aishell-dsh-credentials-store'
+import {
+  readStoredPair,
+  writeHuaweiCloud,
+} from '@huaweidevtools/aishell-dsh-credentials-store/accounts'
 import type { SettingsPathOp } from '@deepseek-ai/dsh-settings'
-
-/** Account names the reconciler reads (mirrors src/index.ts). */
-const ACCOUNTS = {
-  accessKey: 'HW_ACCESS_KEY',
-  secretKey: 'HW_SECRET_KEY',
-  securityToken: 'HW_SECURITY_TOKEN',
-} as const
 
 /** A controllable verifier: resolves each in-flight call on demand, in FIFO order. */
 interface ControllableVerify {
@@ -81,7 +78,6 @@ function setup(): Harness {
   const ops: SettingsPathOp[][] = []
   const verify = controllableVerify()
   const reconciler = createCredentialReconciler({
-    store,
     verify: verify.fn,
     recordStatus: (batch) => {
       ops.push([...batch])
@@ -96,16 +92,14 @@ function setup(): Harness {
     },
     readStored: () => mirror.stored,
     readHint: () => mirror.hint,
-    accounts: ACCOUNTS,
+    readPair: () => readStoredPair(store),
   })
   return { store, reconcile: reconciler.reconcile, resetVerifyBaseline: reconciler.resetVerifyBaseline, mirror, ops, verify }
 }
 
 /** Plant AK/SK (and optional token) into the store. */
 function plant(store: MemoryBackend, ak: string, sk: string, token?: string): void {
-  store.set(ACCOUNTS.accessKey, ak)
-  store.set(ACCOUNTS.secretKey, sk)
-  if (token !== undefined) store.set(ACCOUNTS.securityToken, token)
+  writeHuaweiCloud(store, { ak, sk, ...(token === undefined ? {} : { securityToken: token }) })
 }
 
 /** Flatten recorded ops to a compact string for assertion messages. */
@@ -164,8 +158,7 @@ describe('reconcile — boot and transitions', () => {
     await Promise.resolve()
     expect(h.mirror).toEqual({ stored: true, hint: 'account' })
 
-    h.store.delete(ACCOUNTS.accessKey)
-    h.store.delete(ACCOUNTS.secretKey)
+    h.store.delete('aishell-credential')
     h.reconcile()
 
     expect(h.mirror).toEqual({ stored: false, hint: null })
@@ -189,7 +182,7 @@ describe('reconcile — fingerprint throttle and rotation', () => {
     expect(h.mirror.hint).toBeNull()
 
     // Material changes (rotation): retry once.
-    h.store.set(ACCOUNTS.secretKey, 'SK2')
+    writeHuaweiCloud(h.store, { ak: 'AK1', sk: 'SK2' })
     h.reconcile()
     expect(h.verify.calls()).toBe(2)
   })
@@ -203,7 +196,7 @@ describe('reconcile — fingerprint throttle and rotation', () => {
     expect(h.mirror.hint).toBe('old-account')
 
     // A rotation changes the material; the hint must update, not stay frozen.
-    h.store.set(ACCOUNTS.secretKey, 'SK2')
+    writeHuaweiCloud(h.store, { ak: 'AK1', sk: 'SK2' })
     h.reconcile()
     expect(h.verify.calls()).toBe(2)
     h.verify.resolve('new-account')
@@ -220,8 +213,7 @@ describe('reconcile — clear vs in-flight verify race', () => {
     expect(h.verify.calls()).toBe(1)
 
     // The clear route wipes the store and drops the verify baseline.
-    h.store.delete(ACCOUNTS.accessKey)
-    h.store.delete(ACCOUNTS.secretKey)
+    h.store.delete('aishell-credential')
     h.resetVerifyBaseline()
     h.reconcile()
     expect(h.mirror).toEqual({ stored: false, hint: null })
@@ -240,7 +232,7 @@ describe('reconcile — clear vs in-flight verify race', () => {
     h.reconcile()
 
     // Rotate the secret while the first verify is still in flight.
-    h.store.set(ACCOUNTS.secretKey, 'SK2')
+    writeHuaweiCloud(h.store, { ak: 'AK1', sk: 'SK2' })
     h.reconcile() // fires a second verify against the new material
 
     // The first verify resolves with the old account name; its material no

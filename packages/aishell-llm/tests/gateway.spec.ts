@@ -45,7 +45,7 @@ function makeAdapter(opts?: {
   maxRequestImageBytes?: number
   baseUrl?: () => string
 }): GatewayAdapter {
-  const keyring = createCredentialsStore({ service: 'aishell-dsh' })
+  const keyring = createCredentialsStore()
   if (!opts?.noCredentials) {
     keyring.set('HW_ACCESS_KEY', 'test-ak')
     keyring.set('HW_SECRET_KEY', 'test-sk')
@@ -304,7 +304,7 @@ describe('GatewayAdapter — stream', () => {
     // make such a message "more helpful" is to put all four back.
     for (const leak of [
       /HW_ACCESS_KEY/, /HW_SECRET_KEY/, /HW_SECURITY_TOKEN/,
-      /credential store/i, /keyring/i, /aishell-dsh/,
+      /credential store/i, /keyring/i, /aishell-dsh-plugins/,
       /store them/i,
     ]) {
       expect((caught as Error).message).not.toMatch(leak)
@@ -411,7 +411,7 @@ describe('GatewayAdapter — STS token', () => {
   })
 
   it('includes x-security-token header when STS token is stored', async () => {
-    const keyring = createCredentialsStore({ service: 'aishell-dsh' })
+    const keyring = createCredentialsStore()
     keyring.set('HW_ACCESS_KEY', 'test-ak')
     keyring.set('HW_SECRET_KEY', 'test-sk')
     keyring.set('HW_SECURITY_TOKEN', 'test-sts-token')

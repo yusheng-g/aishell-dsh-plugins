@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { join } from 'node:path'
+import { KEYRING_SERVICE, CREDENTIALS_FILE_NAME } from '../src/scope.ts'
 
 // Mock @napi-rs/keyring via the test hook — vi.mock cannot intercept
 // createRequire (the lazy-load path), so we inject the mock module directly.
@@ -49,7 +51,7 @@ describe('createCredentialsStore — backend selection', () => {
     // The primary inside the wrapper is a KeyringBackend — the reachable case
     // must still prefer the OS keyring, now behind the write-failover wrapper.
     expect(s.set('K', 'v')).toBeUndefined()
-    expect(store.get('aishell-dsh:K')).toBe('v')
+    expect(store.get(`${KEYRING_SERVICE}:K`)).toBe('v')
     expect(s.get('K')).toBe('v')
   })
 
@@ -128,7 +130,7 @@ describe('FailoverStore — keyring write failure (locked collection)', () => {
     const s = createCredentialsStore()
     expect(() => s.set('HW_ACCESS_KEY', 'LTAIxxxx')).not.toThrow()
     // Landed in the fingerprint backend (sandboxed dir), not the keyring.
-    expect(store.get('aishell-dsh:HW_ACCESS_KEY')).toBeUndefined()
+    expect(store.get(`${KEYRING_SERVICE}:HW_ACCESS_KEY`)).toBeUndefined()
     expect(s.get('HW_ACCESS_KEY')).toBe('LTAIxxxx')
     expect(s.has('HW_ACCESS_KEY')).toBe(true)
   })
@@ -140,7 +142,7 @@ describe('FailoverStore — keyring write failure (locked collection)', () => {
     // sticky, so the value still goes to the fingerprint backend.
     writeFails = false
     s.set('B', '2')
-    expect(store.get('aishell-dsh:B')).toBeUndefined()
+    expect(store.get(`${KEYRING_SERVICE}:B`)).toBeUndefined()
     expect(s.get('B')).toBe('2')
   })
 
@@ -170,7 +172,7 @@ describe('FailoverStore — keyring write failure (locked collection)', () => {
     expect(() => s.set('HW_ACCESS_KEY', 'new-ak')).not.toThrow()
     expect(s.get('HW_ACCESS_KEY')).toBe('new-ak')
     // Delete tripped the failover, so the write never touched the keyring.
-    expect(store.get('aishell-dsh:HW_ACCESS_KEY')).toBeUndefined()
+    expect(store.get(`${KEYRING_SERVICE}:HW_ACCESS_KEY`)).toBeUndefined()
   })
 
   it('a successful keyring write purges the fallback copy of that account', () => {
@@ -193,7 +195,7 @@ describe('FailoverStore — keyring write failure (locked collection)', () => {
     // has to actually remove.
     writeFails = false
     new KeyringBackend().set('RESURRECT', 'old-ak')
-    expect(store.get('aishell-dsh:RESURRECT')).toBe('old-ak')
+    expect(store.get(`${KEYRING_SERVICE}:RESURRECT`)).toBe('old-ak')
 
     // The collection locks (a reboot on a machine whose keyring re-locks, or
     // an alias repointed at another collection). The user clears credentials.
@@ -284,8 +286,8 @@ describe('KeyringBackend — get/set/delete/has', () => {
     store.clear()
   })
 
-  function makeStore(service = 'aishell-dsh'): KeyringBackend {
-    return new KeyringBackend({ service })
+  function makeStore(): KeyringBackend {
+    return new KeyringBackend()
   }
 
   it('get returns undefined for an absent account', () => {
@@ -331,25 +333,22 @@ describe('KeyringBackend — config', () => {
     store.clear()
   })
 
-  it('uses the default service name when config is empty', () => {
+  it('uses the fixed service name', () => {
+    // A constant, not a setting: see KEYRING_SERVICE. A per-plugin choice of
+    // namespace is how a writer and a reader end up in different stores while
+    // both report success.
     const ks = new KeyringBackend()
     ks.set('TEST', 'val')
-    expect(store.get('aishell-dsh:TEST')).toBe('val')
+    expect(store.get(`${KEYRING_SERVICE}:TEST`)).toBe('val')
   })
 
-  it('uses a custom service name', () => {
-    const ks = new KeyringBackend({ service: 'custom-service' })
+  it('ignores a service value smuggled through the config type', () => {
+    // The field is gone from the type; this pins that passing one anyway —
+    // a stale profile or a cast — cannot move the entry to another namespace.
+    const ks = new KeyringBackend({ service: 'custom-service' } as never)
     ks.set('TEST', 'val')
-    expect(store.get('custom-service:TEST')).toBe('val')
-  })
-
-  it('isolates entries by service name', () => {
-    const ksA = new KeyringBackend({ service: 'service-a' })
-    const ksB = new KeyringBackend({ service: 'service-b' })
-    ksA.set('SHARED', 'from-a')
-    ksB.set('SHARED', 'from-b')
-    expect(ksA.get('SHARED')).toBe('from-a')
-    expect(ksB.get('SHARED')).toBe('from-b')
+    expect(store.get(`${KEYRING_SERVICE}:TEST`)).toBe('val')
+    expect(store.get('custom-service:TEST')).toBeUndefined()
   })
 })
 
@@ -428,7 +427,7 @@ describe('MemoryBackend — get/set/delete/has', () => {
 })
 
 describe('FingerprintBackend — encrypted file round-trip', () => {
-  // Use a temp dir per test to avoid polluting ~/.aishell-dsh
+  // Use a temp dir per test to avoid polluting the real credential directory.
   let tmpHome: string
 
   beforeEach(() => {
@@ -441,7 +440,7 @@ describe('FingerprintBackend — encrypted file round-trip', () => {
   })
 
   it('round-trips a value through the encrypted file', () => {
-    const fp = new FingerprintBackend({ service: 'aishell-test' })
+    const fp = new FingerprintBackend({ credentialsDir: join(tmpHome, 'creds') })
     expect(fp.get('AK')).toBeUndefined()
     fp.set('AK', 'LTAIxxxx')
     expect(fp.get('AK')).toBe('LTAIxxxx')
@@ -450,16 +449,24 @@ describe('FingerprintBackend — encrypted file round-trip', () => {
     expect(fp.has('AK')).toBe(false)
   })
 
+  it('names the file by the build scope', () => {
+    // The file name is scoped alongside the keyring service, so two builds on
+    // one machine cannot collide in either backend.
+    const fp = new FingerprintBackend({ credentialsDir: join(tmpHome, 'creds') })
+    fp.set('AK', 'x')
+    expect(fp['filePath']).toBe(join(tmpHome, 'creds', CREDENTIALS_FILE_NAME))
+  })
+
   it('persists across instances (same machine)', () => {
-    const fp1 = new FingerprintBackend({ service: 'aishell-test' })
+    const fp1 = new FingerprintBackend({ credentialsDir: join(tmpHome, 'creds') })
     fp1.set('SK', 'secret-sk')
     // New instance reads the same file
-    const fp2 = new FingerprintBackend({ service: 'aishell-test' })
+    const fp2 = new FingerprintBackend({ credentialsDir: join(tmpHome, 'creds') })
     expect(fp2.get('SK')).toBe('secret-sk')
   })
 
   it('rejects an empty value', () => {
-    const fp = new FingerprintBackend({ service: 'aishell-test' })
+    const fp = new FingerprintBackend({ credentialsDir: join(tmpHome, 'creds') })
     expect(() => fp.set('X', '')).toThrow('non-empty')
   })
 })

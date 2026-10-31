@@ -1,6 +1,16 @@
 # @huaweidevtools/aishell-dsh-credentials-store
 
-Credential storage abstraction for aishell DSH plugins. Upper layers call `createCredentialsStore()` and receive a `CredentialsStore` — they never learn which backend is serving. The factory probes backends in priority order and returns the first that answers.
+Credential storage for aishell DSH plugins, plus the vocabulary they share: the
+account names, the credential bundle, and IAM verification.
+
+The store keeps **one** record — `aishell-credential` — holding the Huawei Cloud
+pair and the e2b API key as one base64-encoded JSON bundle. One write, so a
+credential set can never be left half-replaced; one read, so a new AK can never
+pair with an old SK.
+
+Upper layers call `createCredentialsStore()` and receive a `CredentialsStore` —
+they never learn which backend is serving. The factory probes backends in
+priority order and returns the first that answers.
 
 This is a **tool library**, not a DSH plugin — no `dsh.client`, no `cordis.patch.yml`, no `apply`.
 
@@ -12,7 +22,7 @@ This is a **tool library**, not a DSH plugin — no `dsh.client`, no `cordis.pat
 | 2 | `FingerprintBackend` | Yes (same-machine, survives reboot) | `node-machine-id` can resolve a machine UUID |
 | 3 | `MemoryBackend` | No (process-scoped) | None — always available, last resort |
 
-When the OS keyring is unavailable (headless Linux without D-Bus, keychain locked, container), the factory falls back to the fingerprint backend — a machine-fingerprint-bound AES-256-GCM encrypted file at `~/.<service>/credentials.enc`. The encryption key is derived from the machine UUID via scrypt; the ciphertext is useless on a different machine. If the machine UUID is also unavailable, the factory falls back to the in-memory backend so a single DSH session still works.
+When the OS keyring is unavailable (headless Linux without D-Bus, keychain locked, container), the factory falls back to the fingerprint backend — a machine-fingerprint-bound AES-256-GCM encrypted file, `$DSH_HOME/credentials/<scope>.credentials.enc` (`<DSH_HOME>` falls back to `~/.aishell`). The encryption key is derived from the machine UUID via scrypt; the ciphertext is useless on a different machine. If the machine UUID is also unavailable, the factory falls back to the in-memory backend so a single DSH session still works.
 
 ### Linux: the store is required, not preferred
 
@@ -33,23 +43,52 @@ The construction probe can only detect a keyring that cannot be *read*. A GNOME 
 
 The record lives in the fallback backend — the encrypted file in practice — so it survives the restart the failure mode requires: the keyring is locked *now*, and the read that would resurrect the credential happens in a later session, after it has unlocked. On a machine whose keyring has never failed the fallback has written nothing, and each read pays a sub-millisecond check against an absent file.
 
+## Credential scope
+
+One build-time constant decides where credentials live, and it decides both
+names at once:
+
+| | default |
+|---|---|
+| keyring service | `aishell-dsh-plugins` |
+| encrypted file | `plugins.credentials.enc` |
+
+```sh
+AISHELL_CREDENTIAL_SCOPE=staging pnpm run build
+# → keyring service `aishell-dsh-staging`, file `staging.credentials.enc`
+```
+
+It is **not** a runtime setting, and not a plugin config option. A scope set on
+a reader but not on the writer stores credentials in one namespace and looks for
+them in another: the form says "saved" while every tool says "not
+authenticated". A build-time constant cannot be set on one side only, and two
+deployments that should not see each other's credentials differ by being built
+differently — which is the honest place for a persistence boundary.
+
 ## Usage
 
 ```typescript
 import { createCredentialsStore } from '@huaweidevtools/aishell-dsh-credentials-store'
+import { readStoredPair, writeHuaweiCloud } from '@huaweidevtools/aishell-dsh-credentials-store/accounts'
 
 const store = createCredentialsStore()          // probes keyring → fingerprint → memory
-store.set('HW_ACCESS_KEY', 'LTAIxxxx')          // durable if keyring or fingerprint is up
-const ak = store.get('HW_ACCESS_KEY')           // 'LTAIxxxx'
-store.has('HW_ACCESS_KEY')                       // true
-store.delete('HW_ACCESS_KEY')
+
+// Read the pair: one snapshot of one record.
+const pair = readStoredPair(store)              // { ak, sk, securityToken? } | undefined
+
+// Write it: one atomic replacement. A save without a token drops the old one.
+writeHuaweiCloud(store, { ak, sk })
 ```
 
-A custom service name isolates entries from other applications sharing the same keyring:
+Other entries:
 
-```typescript
-const store = createCredentialsStore({ service: 'my-app' })
-```
+| Subpath | What it is |
+|---|---|
+| `.` | The store factory and backend chain |
+| `./accounts` | Account names, the credential bundle, the pair reader/writer |
+| `./verify` | IAM verification (`GET /v3/projects`), one answer for one credential set |
+| `./signer` | SDK-HMAC-SHA256 request signing |
+| `./scope` | The build scope, and the two names derived from it |
 
 ## Security properties
 

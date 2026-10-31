@@ -18,7 +18,7 @@
  * @module @huaweidevtools/aishell-dsh-client-credentials/reconcile
  */
 
-import type { CredentialsStore } from '@huaweidevtools/aishell-dsh-credentials-store'
+import type { SignCredentials } from '@huaweidevtools/aishell-dsh-credentials-store/signer'
 import type { SettingsPathOp } from '@deepseek-ai/dsh-settings'
 
 /** One path-addressed status edit, shaped as `ctx.settings.mutate` takes. */
@@ -35,17 +35,8 @@ export type ReadStored = () => boolean
 /** Reads the recorded account-name hint this plugin last wrote, or `null` when none. */
 export type ReadHint = () => string | null
 
-/** Store account names for the Huawei Cloud credentials this reconciler reads. */
-export interface ReconcileAccounts {
-  readonly accessKey: string
-  readonly secretKey: string
-  readonly securityToken: string
-}
-
 /** Collaborators the reconciler runs against; injected so they are testable. */
 export interface CredentialReconcilerDeps {
-  /** Durable credential store; only `get` is read here, so a `Pick` suffices. */
-  readonly store: Pick<CredentialsStore, 'get'>
   /** Verifies against IAM; resolves the account (domain) name. */
   readonly verify: VerifyCredentials
   /** Records the non-secret status the browser half reads. */
@@ -54,8 +45,8 @@ export interface CredentialReconcilerDeps {
   readonly readStored: ReadStored
   /** Read the recorded `accessKeyIdHint` mirror this plugin owns. */
   readonly readHint: ReadHint
-  /** Credential store account names to read AK/SK/STS from. */
-  readonly accounts: ReconcileAccounts
+  /** Reads the stored pair; the bundle entry is decoded inside it. */
+  readonly readPair: () => SignCredentials | undefined
 }
 
 /** The reconcile state machine; driven by a timer and the GET-route hook. */
@@ -94,7 +85,7 @@ export interface CredentialReconciler {
  *   mirror so reconcile never depends on config flow-back timing.
  */
 export function createCredentialReconciler(deps: CredentialReconcilerDeps): CredentialReconciler {
-  const { store, verify, recordStatus, readStored, readHint, accounts } = deps
+  const { verify, recordStatus, readStored, readHint, readPair } = deps
 
   // Fingerprint of the credential material last handed to verification. A
   // credential that fails verification must not be retried on every tick — the
@@ -107,9 +98,10 @@ export function createCredentialReconciler(deps: CredentialReconcilerDeps): Cred
 
   return {
     reconcile: (): void => {
-      const ak = store.get(accounts.accessKey)
-      const sk = store.get(accounts.secretKey)
-      const haveKeys = Boolean(ak && sk)
+      // One read of the bundle: a snapshot, so the pair and its token cannot be
+      // observed at three different instants.
+      const pair = readPair()
+      const haveKeys = pair !== undefined
 
       // Stored flag + hint are two independent facts. Reset both when the keys
       // are gone — this covers a clear, and the race where a verify was in
@@ -133,19 +125,20 @@ export function createCredentialReconciler(deps: CredentialReconcilerDeps): Cred
       // rotation (the material differs from the last verified set). A failing
       // verify still records the fingerprint, so the same material is not retried
       // every tick — the retry keys on the material changing, not on time alone.
-      const token = store.get(accounts.securityToken)
-      const fingerprint = materialFingerprint(ak!, sk!, token)
+      const fingerprint = materialFingerprint(pair!.ak, pair!.sk, pair!.securityToken)
       const materialChanged = fingerprint !== lastVerifyFingerprint
       if (!materialChanged) return
 
       lastVerifyFingerprint = fingerprint
-      void verify(ak!, sk!, token)
+      void verify(pair!.ak, pair!.sk, pair!.securityToken)
         .then((accountName) => {
           // Re-check the material is still in the store before recording: a
           // clear or rotation between the verify call and its resolution must
           // not write a hint for credentials that are no longer there.
-          if (store.get(accounts.accessKey) !== ak) return
-          if (store.get(accounts.secretKey) !== sk) return
+          // Re-read rather than comparing against a captured value: the store
+          // is the source of truth, and a rotation between the verify call and
+          // its resolution must not record a hint for what is there now.
+          if (readPair()?.ak !== pair!.ak) return
           recordStatus([{ op: 'set', path: ['accessKeyIdHint'], value: accountName }])
         })
         .catch(() => {

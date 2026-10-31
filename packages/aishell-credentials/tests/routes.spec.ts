@@ -10,6 +10,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { createCredentialRoutes, type CredentialRoutesDeps } from '../src/index.ts'
 import { MemoryBackend } from '@huaweidevtools/aishell-dsh-credentials-store'
+import { readStoredPair } from '@huaweidevtools/aishell-dsh-credentials-store/accounts'
 
 /** In-memory store standing in for the keyring. */
 function makeStore(): MemoryBackend {
@@ -57,8 +58,10 @@ describe('credential routes — save', () => {
 
     expect(response.status).toBe(200)
     expect(body).toEqual({ ok: true, accountName: 'hwc_gaoyusheng' })
-    expect(store.get('HW_ACCESS_KEY')).toBe(GOOD.accessKeyId)
-    expect(store.get('HW_SECRET_KEY')).toBe(GOOD.secretAccessKey)
+    expect(readStoredPair(store)).toEqual({
+      ak: GOOD.accessKeyId,
+      sk: GOOD.secretAccessKey,
+    })
   })
 
   it('stores nothing when verification rejects, and reports the reason', async () => {
@@ -71,8 +74,7 @@ describe('credential routes — save', () => {
     expect(body.ok).toBe(false)
     expect(body.error).toContain('401')
     // The whole point: a rejected credential must not reach the store.
-    expect(store.get('HW_ACCESS_KEY')).toBeUndefined()
-    expect(store.get('HW_SECRET_KEY')).toBeUndefined()
+    expect(readStoredPair(store)).toBeUndefined()
     expect(statusWrites.flat().some(op => op.op === 'set' && op.path[0] === 'lastError')).toBe(true)
   })
 
@@ -111,21 +113,22 @@ describe('credential routes — save', () => {
     })
     await failing.save(saveRequest({ accessKeyId: 'BAD', secretAccessKey: 'bad' }))
 
-    expect(store.get('HW_ACCESS_KEY')).toBe(GOOD.accessKeyId)
-    expect(store.get('HW_SECRET_KEY')).toBe(GOOD.secretAccessKey)
+    expect(readStoredPair(store)).toEqual({
+      ak: GOOD.accessKeyId,
+      sk: GOOD.secretAccessKey,
+    })
   })
 
   it('replaces both halves together, and drops a token the new set omits', async () => {
     const { routes, store } = setup(() => Promise.resolve('account'))
     await routes.save(saveRequest({ ...GOOD, securityToken: 'sts-token' }))
-    expect(store.get('HW_SECURITY_TOKEN')).toBe('sts-token')
+    expect(readStoredPair(store)?.securityToken).toBe('sts-token')
 
     await routes.save(saveRequest({ accessKeyId: 'AK2', secretAccessKey: 'sk2' }))
 
-    expect(store.get('HW_ACCESS_KEY')).toBe('AK2')
-    expect(store.get('HW_SECRET_KEY')).toBe('sk2')
-    // A save without a token must not leave the previous one behind.
-    expect(store.get('HW_SECURITY_TOKEN')).toBeUndefined()
+    // One write replaces the whole pair, so the token cannot survive into a set
+    // that did not carry one.
+    expect(readStoredPair(store)).toEqual({ ak: 'AK2', sk: 'sk2' })
   })
 
   it('rejects a body missing either secret without calling the verifier', async () => {
@@ -136,7 +139,7 @@ describe('credential routes — save', () => {
 
     expect(response.status).toBe(400)
     expect(verify).not.toHaveBeenCalled()
-    expect(store.get('HW_ACCESS_KEY')).toBeUndefined()
+    expect(readStoredPair(store)).toBeUndefined()
   })
 
   it('rejects a malformed body with 400', async () => {
@@ -193,9 +196,10 @@ describe('credential routes — status and clear', () => {
     const response = await routes.clear()
 
     expect(response.status).toBe(200)
-    expect(store.get('HW_ACCESS_KEY')).toBeUndefined()
-    expect(store.get('HW_SECRET_KEY')).toBeUndefined()
-    expect(store.get('HW_SECURITY_TOKEN')).toBeUndefined()
+    // The whole record goes: a token left behind would be inherited by the
+    // next pair.
+    expect(readStoredPair(store)).toBeUndefined()
+    expect(store.get('aishell-credential')).toBeUndefined()
     expect((await (await routes.get()).json()).configured).toBe(false)
     expect(statusWrites.flat().some(op => op.op === 'set' && op.path[0] === 'credentialsStored' && op.value === false)).toBe(true)
   })

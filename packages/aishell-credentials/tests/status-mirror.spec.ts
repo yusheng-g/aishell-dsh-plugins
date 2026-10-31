@@ -60,6 +60,10 @@ function makeCtx(options: { failWrites: boolean }) {
     on: (event: string, handler: () => void) => { events.set(event, handler); return () => {} },
     emit: (event: string) => { events.get(event)?.() },
     get: () => undefined,
+    // The `auth` tool registers behind a soft `tools` injection, so it is a
+    // no-op when the registry is absent — this stub models exactly that. The
+    // tool's own behaviour is covered in auth-tool.spec.ts.
+    inject: () => {},
   }
 
   return { ctx, routes, mutateCalls, warns }
@@ -92,12 +96,24 @@ function saveRequest(): Request {
 let fetchStub: ReturnType<typeof vi.fn>
 
 beforeEach(() => {
-  // verifyCredentials() signs and calls IAM through global fetch. Stub that
-  // one call so the save path completes; the settings write that follows it is
-  // what these specs are about.
+  // verifyCredentials() signs and calls IAM through global fetch. Stub that so
+  // the save path completes; the settings write that follows it is what these
+  // specs are about.
+  //
+  // Both endpoints the shared verifier uses must be answered: `/v3/projects` is
+  // the question ("are these valid, and what is the account id"), and
+  // `/v3/auth/domains` is the best-effort name lookup. Answering only the
+  // second leaves the verifier with no project and rejects the save for a
+  // reason that has nothing to do with settings writes.
   fetchStub = vi.fn(async (url: string | URL) => {
-    if (String(url).includes('/v3/auth/domains')) {
-      return new Response(JSON.stringify({ domains: [{ name: 'hwc_test_account' }] }), {
+    const href = String(url)
+    if (href.includes('/v3/projects')) {
+      return new Response(JSON.stringify({
+        projects: [{ id: 'project-1', name: 'cn-north-4', domain_id: 'domain-1' }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (href.includes('/v3/auth/domains')) {
+      return new Response(JSON.stringify({ domains: [{ id: 'domain-1', name: 'hwc_test_account' }] }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       })

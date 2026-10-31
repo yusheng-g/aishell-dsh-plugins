@@ -24,12 +24,6 @@ import { FailoverStore } from './failover.ts'
 /** Options shared by every backend / the factory. */
 export interface CredentialsStoreConfig {
   /**
-   * Backend-scoped identity. For the OS-keyring backend this is the keyring
-   * service name; every entry is stored under `new Entry(service, account)`.
-   * Defaults to `'aishell-dsh'`.
-   */
-  readonly service?: string
-  /**
    * Explicit directory for the fingerprint encrypted-file backend. When set,
    * overrides the default `$DSH_HOME/credentials` resolution. Callers rarely
    * need this — the host's `DSH_HOME` already places credentials alongside
@@ -73,7 +67,6 @@ export interface CredentialsStore {
  * collection was locked is not shadowed by the keyring's stale copy once it
  * unlocks.
  *
- * @param config - optional service name override.
  * @returns the highest-priority backend that could initialize.
  */
 export function createCredentialsStore(config: CredentialsStoreConfig = {}): CredentialsStore {
@@ -103,6 +96,7 @@ function createFallbackStore(config: CredentialsStoreConfig): CredentialsStore {
   return new MemoryBackend(config)
 }
 
+export { CREDENTIAL_SCOPE, CREDENTIALS_FILE_NAME, DEFAULT_SCOPE, KEYRING_SERVICE } from './scope.ts'
 export { KeyringBackend, __setKeyringModule } from './backends/keyring.ts'
 export { FingerprintBackend } from './backends/fingerprint.ts'
 export { MemoryBackend } from './backends/memory.ts'

@@ -1,9 +1,9 @@
 /**
  * Client half of the permission-mode switch, shared by both chips.
  *
- * The mode lives in the MCP server process, not in DSH. A Host route relays to
- * it over the plugin's own MCP connection; this module owns the fetch and the
- * state hook so the composer chip and the hero chip cannot drift apart.
+ * The mode lives in the host process (`aishell-deploy`). A Host route reads and
+ * writes it; this module owns the fetch and the state hook so the composer chip
+ * and the hero chip cannot drift apart.
  *
  * @module @huaweidevtools/aishell-dsh-client-credentials/client/permission-mode
  */

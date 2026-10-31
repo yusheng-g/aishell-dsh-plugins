@@ -38,6 +38,7 @@ import {
   type ImageRequestBudget,
 } from './images.ts'
 import { type SignCredentials, sign } from '@huaweidevtools/aishell-dsh-credentials-store/signer'
+import { readStoredPair } from '@huaweidevtools/aishell-dsh-credentials-store/accounts'
 import { PROVIDER_DISPLAY_NAME } from './provider-name.ts'
 import type { WireModel, WireModelList } from './types.ts'
 
@@ -76,11 +77,6 @@ export interface GatewayAdapterOptions {
   /** Resolve accumulated represented base64 bytes one request may carry before images must be offloaded. */
   readonly resolveMaxRequestImageBytes: () => number
 }
-
-/** Credential store account names for Huawei Cloud credentials. */
-const AK_ACCOUNT = 'HW_ACCESS_KEY'
-const SK_ACCOUNT = 'HW_SECRET_KEY'
-const TOKEN_ACCOUNT = 'HW_SECURITY_TOKEN'
 
 /**
  * Whether a gateway error body reports an id the gateway does not carry.
@@ -226,13 +222,19 @@ export class GatewayAdapter extends LlmAdapter {
     return this.readCredentials() !== undefined
   }
 
-  /** Read AK/SK (and optional SecurityToken) from the credential store. */
+  /**
+   * Read the AK/SK pair from the credential store.
+   *
+   * Delegates to the shared reader: this adapter, `aishell-e2b`,
+   * `aishell-credentials` and `aishell-deploy` all read the same record, and a
+   * local copy of that rule is how two of them end up disagreeing about what
+   * "credentials are configured" means.
+   *
+   * Read per request, never captured — that is what makes a rotation in the
+   * credential form apply to the very next call.
+   */
   private readCredentials(): SignCredentials | undefined {
-    const ak = this.opts.keyring.get(AK_ACCOUNT)
-    const sk = this.opts.keyring.get(SK_ACCOUNT)
-    if (!ak || !sk) return undefined
-    const securityToken = this.opts.keyring.get(TOKEN_ACCOUNT)
-    return { ak, sk, ...(securityToken ? { securityToken } : {}) }
+    return readStoredPair(this.opts.keyring)
   }
 
   /**
