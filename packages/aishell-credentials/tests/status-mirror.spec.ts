@@ -78,7 +78,13 @@ function makeConfig(initial: { stored: boolean, hint: string }) {
       credentialsStored: { get: () => box.stored },
       accessKeyIdHint: { get: () => box.hint },
       lastError: { get: () => '' },
-      credentialRequestSession: { get: () => '' },
+      // The full Config this plugin declares. `credentialRequestSession` was
+      // removed when the tool-blocked form channel it served was replaced, and
+      // a stub naming a field that no longer exists hides the ones that do:
+      // the boot-time clear reads `credentialFormRequest`, and without it here
+      // the failure read as an unrelated TypeError.
+      credentialFormRequest: { get: () => '' },
+      loginOutcome: { get: () => '' },
     },
   }
 }

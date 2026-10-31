@@ -67,7 +67,7 @@ function makeFlow(overrides: Partial<LoginFlowDeps> = {}): {
  * otherwise — so the stub reads it back out of the redirect URI, exactly as a
  * service projecting a callback would.
  */
-function echoService(provider: ProviderInfo = HUAWEI): typeof fetch {
+function echoService(provider: ProviderInfo = HUAWEI, projected?: { address: string }): typeof fetch {
   return ((input: string | URL | Request) => {
     const url = new URL(String(input))
     if (url.pathname === '/v1/providers') {
@@ -76,6 +76,10 @@ function echoService(provider: ProviderInfo = HUAWEI): typeof fetch {
       }))
     }
     const port = new URL(url.searchParams.get('redirect_uri') ?? '').port
+    // Recorded so a test can post a credential to the port the service was told
+    // about. The login URL does not carry it — the service projects the port
+    // away — so this is the only way a spec can reach the listener.
+    if (projected !== undefined) projected.address = `127.0.0.1:${port}`
     return Promise.resolve(new Response(JSON.stringify({
       provider: provider.id,
       delivery: 'out_of_band',
@@ -94,10 +98,9 @@ function echoService(provider: ProviderInfo = HUAWEI): typeof fetch {
   }) as unknown as typeof fetch
 }
 
-/** Post a well-formed callback to the port the probe URL names. */
-async function deliver(probeUrl: string, body: unknown): Promise<number> {
-  const target = new URL(probeUrl)
-  const response = await fetch(`http://${target.host}/`, {
+/** Post a well-formed callback to the address a login bound. */
+async function deliver(address: string, body: unknown): Promise<number> {
+  const response = await realFetch(`http://${address}/`, {
     method: 'POST',
     headers: {
       origin: 'https://devstation.connect.huaweicloud.com',
@@ -124,13 +127,14 @@ describe('browser login flow — verification precedes storage', () => {
     // The residual case the verification step answers: a well-formed payload
     // whose credential the cloud will not accept. Nothing may reach the store,
     // and the person must be told why.
+    const projected = { address: '' }
     const { flow, recorded } = makeFlow({
-      contract: { fetch: echoService() },
+      contract: { fetch: echoService(HUAWEI, projected) },
       verify: () => Promise.reject(new Error('credentials rejected by IAM')),
     })
-    const started = await flow.begin(HUAWEI)
+    await flow.begin(HUAWEI)
 
-    expect(await deliver(started.probeUrl, {
+    expect(await deliver(projected.address, {
       access: 'AK', secret: 'SK', securitytoken: 'TOKEN',
     })).toBe(200)
     await settle()
@@ -144,10 +148,11 @@ describe('browser login flow — verification precedes storage', () => {
   })
 
   it('stores a credential the cloud accepts, and announces the change', async () => {
-    const { flow, recorded } = makeFlow({ contract: { fetch: echoService() } })
-    const started = await flow.begin(HUAWEI)
+    const projected = { address: '' }
+    const { flow, recorded } = makeFlow({ contract: { fetch: echoService(HUAWEI, projected) } })
+    await flow.begin(HUAWEI)
 
-    expect(await deliver(started.probeUrl, {
+    expect(await deliver(projected.address, {
       access: 'AK', secret: 'SK', securitytoken: 'TOKEN',
     })).toBe(200)
     await settle()
@@ -163,10 +168,11 @@ describe('browser login flow — verification precedes storage', () => {
   })
 
   it('does not store a payload that omits a field the schema promises', async () => {
-    const { flow, recorded } = makeFlow({ contract: { fetch: echoService() } })
-    const started = await flow.begin(HUAWEI)
+    const projected = { address: '' }
+    const { flow, recorded } = makeFlow({ contract: { fetch: echoService(HUAWEI, projected) } })
+    await flow.begin(HUAWEI)
 
-    await deliver(started.probeUrl, { access: 'AK' })
+    await deliver(projected.address, { access: 'AK' })
     await settle()
 
     // Half a pair is not a credential, and the store's single-record design
@@ -177,26 +183,28 @@ describe('browser login flow — verification precedes storage', () => {
 
   it('verifies with the mapped credential, not the raw payload', async () => {
     const seen: MappedCredential[] = []
+    const projected = { address: '' }
     const { flow } = makeFlow({
-      contract: { fetch: echoService() },
+      contract: { fetch: echoService(HUAWEI, projected) },
       verify: (credential) => { seen.push(credential); return Promise.resolve('account') },
     })
-    const started = await flow.begin(HUAWEI)
+    await flow.begin(HUAWEI)
 
-    await deliver(started.probeUrl, { access: 'AK', secret: 'SK', securitytoken: 'TOKEN' })
+    await deliver(projected.address, { access: 'AK', secret: 'SK', securitytoken: 'TOKEN' })
     await settle()
 
     expect(seen).toEqual([{ accessKeyId: 'AK', secretAccessKey: 'SK', securityToken: 'TOKEN' }])
   })
 
   it('reports a storage failure differently from a rejected credential', async () => {
+    const projected = { address: '' }
     const { flow, recorded } = makeFlow({
-      contract: { fetch: echoService() },
+      contract: { fetch: echoService(HUAWEI, projected) },
       store: () => Promise.reject(new Error('keyring locked')),
     })
-    const started = await flow.begin(HUAWEI)
+    await flow.begin(HUAWEI)
 
-    await deliver(started.probeUrl, { access: 'AK', secret: 'SK' })
+    await deliver(projected.address, { access: 'AK', secret: 'SK' })
     await settle()
 
     // The credential was good; the store was not. Saying so is what points the
@@ -226,8 +234,8 @@ describe('browser login flow — one at a time', () => {
 
 describe('browser login flow — provider lookup', () => {
   it('forwards a lookup failure rather than swallowing it', async () => {
-    // The route turns this into a 503, which is what hides the entry on a
-    // deployment that cannot reach the service.
+    // The route turns this into a 503, which is what hides the entry when the
+    // host cannot reach the login service.
     const { flow } = makeFlow({
       contract: {
         fetch: (() => Promise.reject(new Error('ENOTFOUND'))) as unknown as typeof fetch,
@@ -262,16 +270,19 @@ describe('browser login flow — provider lookup', () => {
 })
 
 describe('browser login flow — a real begin, against a stubbed service', () => {
-  it('begins a login, binds a listener, and hands back both URLs', async () => {
-    const { flow } = makeFlow({ contract: { fetch: echoService() } })
+  it('begins a login, binds a listener, and hands back the URL', async () => {
+    const projected = { address: '' }
+    const { flow } = makeFlow({ contract: { fetch: echoService(HUAWEI, projected) } })
 
     const started = await flow.begin(HUAWEI)
 
     expect(started.ok).toBe(true)
     expect(started.loginUrl).toBe('https://example.invalid/login')
-    // The probe URL has to name the bound port, since the page fetches it.
-    expect(started.probeUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\//)
     expect(started.providerName).toBe('华为云')
+    // The service was told which port to project the callback for, which is
+    // what the listener is waiting on. No probe URL is returned: reachability
+    // is a separate question, asked before any of this.
+    expect(projected.address).toMatch(/^127\.0\.0\.1:\d+$/)
     expect(flow.inProgress()).toBe(true)
 
     flow.cancel()
@@ -279,7 +290,8 @@ describe('browser login flow — a real begin, against a stubbed service', () =>
   })
 
   it('refuses a second login while one is running', async () => {
-    const { flow } = makeFlow({ contract: { fetch: echoService() } })
+    const projected = { address: '' }
+    const { flow } = makeFlow({ contract: { fetch: echoService(HUAWEI, projected) } })
     await flow.begin(HUAWEI)
 
     // Two concurrent logins could not be told apart: the shipped provider's
@@ -341,20 +353,21 @@ describe('browser login flow — a real begin, against a stubbed service', () =>
     expect(flow.inProgress()).toBe(false)
   })
 
-  it('exposes the login URL and probe URL as plain values', async () => {
-    const { flow } = makeFlow({ contract: { fetch: echoService() } })
+  it('exposes the login URL as a plain value', async () => {
+    const projected = { address: '' }
+    const { flow } = makeFlow({ contract: { fetch: echoService(HUAWEI, projected) } })
     const started = await flow.begin(HUAWEI)
 
-    // The browser half needs both in the same render pass; a promise for
-    // either would make it await something already known.
+    // The browser half needs it in the same render pass as the state that
+    // shows it; a promise would make it await something already known.
     expect(typeof started.loginUrl).toBe('string')
-    expect(typeof started.probeUrl).toBe('string')
 
     flow.cancel()
   })
 
   it('keeps a cancel from reporting a failure', async () => {
-    const { flow, recorded } = makeFlow({ contract: { fetch: echoService() } })
+    const projected = { address: '' }
+    const { flow, recorded } = makeFlow({ contract: { fetch: echoService(HUAWEI, projected) } })
     await flow.begin(HUAWEI)
 
     flow.cancel()
@@ -370,22 +383,23 @@ describe('browser login flow — a real begin, against a stubbed service', () =>
     // that left it open would keep the port until the process died, and the
     // person would have no way to tell. Asserted by connecting to the address
     // the login published: a closed listener refuses the connection.
-    const { flow } = makeFlow({ contract: { fetch: echoService() } })
-    const started = await flow.begin(HUAWEI)
-    const target = new URL(started.probeUrl)
+    const projected = { address: '' }
+    const { flow } = makeFlow({ contract: { fetch: echoService(HUAWEI, projected) } })
+    await flow.begin(HUAWEI)
 
     // Reachable while the login is live — the control, without which the
-    // assertion below would pass for a port that was never open.
-    await expect(realFetch(`http://${target.host}${target.pathname}?n=${target.searchParams.get('n')}`))
-      .resolves.toBeDefined()
+    // assertion below would pass for a port that was never open. The listener
+    // answers 403 to an unmarked post (no Origin), which is still a reply.
+    await expect(realFetch(`http://${projected.address}/`)).resolves.toBeDefined()
 
     flow.cancel()
 
-    await expect(realFetch(`http://${target.host}/`, { method: 'GET' })).rejects.toBeDefined()
+    await expect(realFetch(`http://${projected.address}/`, { method: 'GET' })).rejects.toBeDefined()
   })
 
   it('does not report the outcome of a login that was cancelled', async () => {
-    const { flow, recorded } = makeFlow({ contract: { fetch: echoService() } })
+    const projected = { address: '' }
+    const { flow, recorded } = makeFlow({ contract: { fetch: echoService(HUAWEI, projected) } })
     await flow.begin(HUAWEI)
     const before = recorded.outcomes.length
 

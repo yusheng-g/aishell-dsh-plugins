@@ -37,10 +37,15 @@ import {
 } from '@huaweidevtools/aishell-dsh-credentials-store/accounts'
 import { verifyCredentials as verifyHuaweiCredentials } from '@huaweidevtools/aishell-dsh-credentials-store/verify'
 import { registerAuthTool } from './auth-tool.ts'
-import { FORM_REQUEST_FIELD, formRequest, type PendingFormRequest } from './form-request.ts'
+import { FORM_REQUEST_FIELD, formRequest, type FormOutcome, type PendingFormRequest } from './form-request.ts'
 import { encodeOutcome, LOGIN_OUTCOME_FIELD } from './login-status.ts'
 import { createLoginFlow } from './out-of-band/flow.ts'
-import { LOGIN_CANCEL_PATH, LOGIN_START_PATH, createLoginRoutes } from './out-of-band/routes.ts'
+import {
+  LOGIN_CANCEL_PATH,
+  LOGIN_PROBE_ROUTE,
+  LOGIN_START_PATH,
+  createLoginRoutes,
+} from './out-of-band/routes.ts'
 import { PREFILL_PATH, readEnvPrefill } from './prefill.ts'
 import {
   createCredentialReconciler,
@@ -396,6 +401,40 @@ export function apply(ctx: Context, config: Config): void {
    */
   let pendingForm: PendingFormRequest | undefined
 
+  /**
+   * Settle the pending request and withdraw it from the document.
+   *
+   * One helper on purpose: the field is **persisted** — it is this entry's row
+   * in the profile — so a request left in the document outlives the call that
+   * made it. On the next boot the browser half reads that stale value and opens
+   * the form for a question nobody is asking, which is why a fresh install
+   * showed a credential form unprompted.
+   *
+   * Every path that answers a request goes through here. Writing the clear
+   * beside each settle instead would work until someone added a path and
+   * forgot, and the symptom would be an unexplained form on a later boot.
+   *
+   * @param outcome - what the person did, or `undefined` to abandon without
+   *   answering (used for the release path, where nothing is waiting).
+   * @param expected - the request being settled. When given, a settle for a
+   *   different request is ignored, so a late answer cannot clear a form
+   *   somebody else is looking at.
+   */
+  const settleFormRequest = (
+    outcome: FormOutcome | undefined,
+    expected?: PendingFormRequest,
+  ): void => {
+    if (expected !== undefined && pendingForm !== expected) return
+    const pending = pendingForm
+    pendingForm = undefined
+    if (pending !== undefined && outcome !== undefined) pending.settle(outcome)
+    if (ns !== undefined) {
+      void ctx.settings.mutate(ns, [
+        { op: 'unset', path: [FORM_REQUEST_FIELD] },
+      ]).catch((error: unknown) => { ctx.logger.warn(error) })
+    }
+  }
+
   /** Apply one batch of ops to the mirror. */
   const mirrorOps = (ops: readonly StatusOp[]): void => {
     for (const op of ops) {
@@ -502,9 +541,7 @@ export function apply(ctx: Context, config: Config): void {
       // tool's loop reopens the form for a corrected one.
       if (response.ok && requestToken !== undefined
         && pendingForm !== undefined && pendingForm.request.token === requestToken) {
-        const pending = pendingForm
-        pendingForm = undefined
-        pending.settle({ kind: 'submitted' })
+        settleFormRequest({ kind: 'submitted' }, pendingForm)
       }
       return response
     },
@@ -533,9 +570,7 @@ export function apply(ctx: Context, config: Config): void {
       // currently looking at — the browser can deliver them out of order after
       // a reconnect.
       if (pendingForm !== undefined && pendingForm.request.token === token) {
-        const pending = pendingForm
-        pendingForm = undefined
-        pending.settle({ kind: 'cancelled' })
+        settleFormRequest({ kind: 'cancelled' }, pendingForm)
       }
       return Response.json({ ok: true })
     },
@@ -627,16 +662,13 @@ export function apply(ctx: Context, config: Config): void {
       //
       // The same settle the submit route performs, for the same reason: the
       // store has just changed, and the tool re-reads it on waking.
-      const pending = pendingForm
-      if (pending !== undefined) {
-        pendingForm = undefined
-        pending.settle({ kind: 'submitted' })
-      }
+      settleFormRequest({ kind: 'submitted' })
     },
   })
 
   const loginRoutes = createLoginRoutes({
     findProvider: loginFlow.findProvider,
+    probe: loginFlow.probe,
     begin: loginFlow.begin,
     cancel: loginFlow.cancel,
     inProgress: loginFlow.inProgress,
@@ -644,6 +676,17 @@ export function apply(ctx: Context, config: Config): void {
 
   // One registration per path, like the credential routes above: the registry
   // keys on the path.
+  //
+  // The probe is its own route because it answers a different question, asked
+  // at a different time: "can a browser here reach a loopback socket", which
+  // the card needs before it can offer the button at all.
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: LOGIN_PROBE_ROUTE,
+    methods: ['POST'],
+    requestBody: 'buffered',
+    fetch: loginRoutes.probe,
+  }), 'aishell-credentials: browser login probe route')
+
   ctx.effect(() => ctx.connection.fetch.register({
     path: LOGIN_START_PATH,
     methods: ['POST'],
@@ -691,6 +734,23 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => () => clearInterval(reconcileTimer),
     'aishell-credentials: status reconcile timer')
 
+  // Any request in the document at startup is stale, and answering it is the
+  // bug this clears. The field is persisted, so a request written by a previous
+  // process survives into this one; nothing can be waiting on it, because the
+  // call that asked was ended by whatever ended that process. Left in place,
+  // the browser half reads it on its first pass and opens the form for a
+  // question nobody is asking — which is exactly what a fresh install did.
+  //
+  // Only when there is something to remove: on an ordinary boot the field is
+  // already empty, and writing to say so would be a settings mutation per start
+  // for no change — plus a failure to acquire the document lock would log a
+  // warning about nothing.
+  if (ns !== undefined && config.credentialFormRequest.get() !== '') {
+    void ctx.settings.mutate(ns, [
+      { op: 'unset', path: [FORM_REQUEST_FIELD] },
+    ]).catch((error: unknown) => { ctx.logger.warn(error) })
+  }
+
   // The `auth` tool: verify the stored credentials and report the account.
   //
   // It lives here rather than in `aishell-deploy` because it answers a
@@ -722,13 +782,7 @@ export function apply(ctx: Context, config: Config): void {
       ]).catch((error: unknown) => {
         ctx.logger.warn(error)
         // The request never reached the browser, so nobody will answer it.
-        // Cleared as well as settled: leaving it in place would make every
-        // later `auth` join an already-settled promise, so each would fail as
-        // "the user cancelled" without a form ever appearing.
-        if (pendingForm === pending) {
-          pendingForm = undefined
-          pending.settle({ kind: 'cancelled' })
-        }
+        settleFormRequest({ kind: 'cancelled' }, pending)
       })
       return pending.outcome
     },
@@ -742,11 +796,7 @@ export function apply(ctx: Context, config: Config): void {
     // `cancelled` because it is the only one that says "this form produced no
     // credential", which is true however the first caller came to leave.
     releaseForm: () => {
-      const pending = pendingForm
-      if (pending !== undefined) {
-        pendingForm = undefined
-        pending.settle({ kind: 'cancelled' })
-      }
+      settleFormRequest({ kind: 'cancelled' })
       // The login listener goes with it. A stopped turn may have been sitting
       // on the waiting page, and that page's browser half is gone with the
       // turn — nothing else will call the cancel route, so the socket would

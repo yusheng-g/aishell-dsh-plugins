@@ -62,6 +62,7 @@ const config = {
   accessKeyIdHint: { get: () => '' },
   lastError: { get: () => '' },
   credentialFormRequest: { get: () => '' },
+  loginOutcome: { get: () => '' },
 }
 
 /** The `requestForm` dependency apply() hands the tool. */
@@ -205,5 +206,40 @@ describe('credential form requests — releasing the shared form', () => {
     mount()
     const response = await post('/api/aishell/credentials/cancel', {})
     expect(response.status).toBe(400)
+  })
+})
+describe('a request left over from a previous process', () => {
+  /** Mount with a request already sitting in the document, as a restart leaves it. */
+  function mountWithStaleRequest(): void {
+    const { ctx } = makeCtx()
+    const stale = JSON.stringify({ token: 'from-last-run', sessionId: 'session-old' })
+    const withStale = {
+      ...config,
+      credentialFormRequest: { get: () => stale },
+    }
+    apply(ctx as never, withStale as never)
+  }
+
+  it('is cleared from the document at startup', () => {
+    // The bug: the field is persisted, so a request written by a previous
+    // process survived into the next one. Nothing could be waiting on it — the
+    // call that asked ended with the process — but the browser half read it on
+    // its first pass and opened the credential form, so every install showed a
+    // form nobody had asked for.
+    mountWithStaleRequest()
+
+    const cleared = mutateCalls.flat().some(
+      op => op.path[0] === 'credentialFormRequest' && op.op === 'unset',
+    )
+    expect(cleared).toBe(true)
+  })
+
+  it('does not write when the document holds no request', () => {
+    // An ordinary boot has nothing to clear, and a mutation per start would be
+    // a document write for no change.
+    mount()
+
+    const touched = mutateCalls.flat().some(op => op.path[0] === 'credentialFormRequest')
+    expect(touched).toBe(false)
   })
 })

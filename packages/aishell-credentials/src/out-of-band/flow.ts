@@ -3,14 +3,22 @@
  *
  * ## The shape of a login
  *
+ *   probe()           borrow a port, let the page fetch it, give it back
+ *        |            -> whether a browser here can reach this host at all
+ *        v
  *   begin(provider)   bind a port, fetch the plan, start serving
- *        |            -> where to send the browser, where to probe
+ *        |            -> where to send the browser
  *        v
  *   (the person signs in at the cloud, in their browser, for up to 10 minutes)
  *        v
  *   the cloud posts the credential to the loopback listener
  *        v
  *   verify against IAM  -> store  -> record the outcome for the browser half
+ *
+ * Probe and login are separate operations on purpose — see `./login.ts` for
+ * why. The probe answers a question about the access route and holds a port
+ * for seconds; the login binds its own and holds it for as long as the person
+ * takes.
  *
  * The outcome does not come back as a return value, because there is nothing
  * waiting on it: the person may take minutes, and an HTTP request held open
@@ -45,6 +53,7 @@ import {
   type MappedCredential,
   type ProviderInfo,
 } from './contract.ts'
+import { probeLoopback } from './listener.ts'
 import { startBrowserLogin, type BrowserLogin } from './login.ts'
 import { LOGIN_PROBE_PATH, type LoginStartResult } from './routes.ts'
 import type { LoginOutcome } from '../login-status.ts'
@@ -76,6 +85,15 @@ export interface LoginFlowDeps {
 export interface LoginFlow {
   /** Look up a provider; `undefined` when the service does not offer it. */
   readonly findProvider: (providerId: string) => Promise<ProviderInfo | undefined>
+  /**
+   * Borrow a loopback port and hand back a URL the page can fetch.
+   *
+   * Reaching it is the whole test, and the page is the one that learns the
+   * answer — see `./listener.ts`. The port is released as soon as it is
+   * reached, or after a short window if the page never gets there, so a card
+   * left open holds nothing.
+   */
+  readonly probe: () => Promise<{ probeUrl: string }>
   /** Begin a login. Rejects when one is already running. */
   readonly begin: (provider: ProviderInfo) => Promise<LoginStartResult>
   /** Abandon the login in progress, if any. Safe to call with none. */
@@ -100,6 +118,11 @@ export function createLoginFlow(deps: LoginFlowDeps): LoginFlow {
   return {
     findProvider: (providerId) => findProviderViaService(providerId, contract),
 
+    probe: async () => {
+      const { probeUrl } = await probeLoopback(LOGIN_PROBE_PATH)
+      return { probeUrl }
+    },
+
     inProgress: () => active !== undefined,
 
     cancel: () => {
@@ -119,7 +142,6 @@ export function createLoginFlow(deps: LoginFlowDeps): LoginFlow {
 
       const login = await startBrowserLogin({
         provider,
-        probePath: LOGIN_PROBE_PATH,
         contract,
         // Verification happens inside the flow, before the credential is
         // handed back, so a forged or wrong credential never reaches `store`.
@@ -165,7 +187,6 @@ export function createLoginFlow(deps: LoginFlowDeps): LoginFlow {
       return {
         ok: true,
         loginUrl: login.loginUrl,
-        probeUrl: login.probeUrl,
         providerName: provider.display_name,
         expiresInSeconds: login.expiresInSeconds,
       }

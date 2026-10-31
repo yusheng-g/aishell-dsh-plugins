@@ -1,37 +1,37 @@
 /**
- * The credential form — the one surface where credentials are entered.
+ * The credential card — the one surface where credentials are entered.
  *
- * A masked AK/SK form rendered into `conversation.composer`, taking over the
- * input box the way the approval panel does. A credential chip opens it; that
- * is the only door, and the form is the only place a credential is entered.
+ * Rendered into `conversation.composer`, taking over the input box the way the
+ * approval panel does. A credential chip opens it, and `aishell__auth` asks for
+ * it when a tool call has no usable credential.
  *
- * Submitting goes through the Host credential route, which verifies against IAM
- * and writes the store. The form closes itself after a successful save — the
- * chip flipping to the account name is the confirmation, so no "saved" banner
- * is needed — and closes when the person cancels.
+ * ## Two states, decided by whether a credential is stored
  *
- * Nothing here ever receives the stored secret back: the form posts it and the
- * route answers with a verdict, so neither the browser nor the conversation
- * holds the credential afterwards.
+ * The card shows **one** of two things, and nothing else:
  *
- * ## Why the composer and not a modal
+ *   - **Signed in** — the account name and a way out. No inputs, because the
+ *     question a signed-in person has is "who am I and how do I leave", not
+ *     "what is your access key".
+ *   - **Not signed in** — both ways to obtain a credential, side by side.
  *
- * The form belongs where the person's attention already is and where they act:
- * the composer. It is the same seat the approval panel uses — a surface that
- * takes over the input box while something needs an answer. The takeover works
- * on the blank New-Session page exactly as it does mid-conversation.
+ * An earlier version spread this across four pages (`choose` / `manual` /
+ * `waiting` plus a "deciding" state) and moved between them as the probe
+ * answered. The pages were the same card wearing different hats — the person
+ * sees one panel either way — and the transitions were visible: fields appeared
+ * and were replaced a moment later. One upright card with a button that reports
+ * its own state is both smaller and calmer.
  *
- * ## Why masked inputs are not optional
+ * ## Why the browser route reports itself in place
  *
- * A secret key typed into a plain field is a secret on screen — in a
- * screenshot, a screen-share, or over a shoulder. `type="password"` is the
- * whole reason this form exists instead of reusing the question composer, whose
- * free-text field is a plain `<textarea>`.
+ * The button is the status: `checking` while the probe runs, `login` once it
+ * passes, `unsupported` when it fails, `cancel` while a login is in flight with
+ * the countdown beside it. A separate page for "waiting" was a second layout to
+ * keep in step with the first for no gain.
  *
  * @module @huaweidevtools/aishell-dsh-client-credentials/client/CredentialRequestForm
  */
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 // Type-only: pulls the Conversation slot contracts this component's props are
 // typed against.
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -46,8 +46,7 @@ import { CREDENTIAL_URL, type CredentialStatus, type SaveVerdict } from './crede
 import type { BrowserLoginHandle } from './login-flow.ts'
 import { openLoginWindow } from './login-flow.ts'
 import { decodeOutcome } from '../login-status.ts'
-import { afterClear, startPage } from './start-page.ts'
-import { SPINNER_CLASS } from './spinner.ts'
+import { browserButton, formatCountdown, type BrowserButtonState, type LoginPhase } from './card-state.ts'
 import type { CredentialPrefill } from '../prefill.ts'
 import type { CredentialFormInteraction } from './CredentialFormInteraction.ts'
 
@@ -71,42 +70,38 @@ export interface CredentialRequestFormInjected {
   /** Store AK/SK/SecurityToken through the Host credential route. */
   save: (accessKeyId: string, secretAccessKey: string, securityToken?: string) => Promise<SaveVerdict>
   /**
-   * Begin a browser login, if this deployment can complete one.
+   * Ask whether a browser here can reach a loopback listener.
    *
-   * Binds a listener on the host and proves this page can reach it. Resolves
-   * `undefined` when it cannot — which is the ordinary answer when the browser
-   * runs on a different machine from the host, and the case that hides this
-   * entry entirely.
+   * Called on open, so the button can report whether the route exists here
+   * before anyone presses it.
    *
-   * The check is re-run every time the form opens: reachability changes with
-   * VPNs, tunnels and taken ports, so a remembered answer would keep the entry
-   * hidden after someone fixed their setup.
-   *
-   * @returns a started login, or `undefined` when the path is unavailable.
+   * @param signal - aborts the request when the card goes away.
+   * @returns whether the browser route works from where this page is loaded.
    */
-  startBrowserLogin: () => Promise<BrowserLoginHandle | undefined>  /**
+  probeBrowserRoute: (signal?: AbortSignal) => Promise<boolean>
+  /**
+   * Begin a browser login. Called when the person asks for one, not before.
+   *
+   * Binds its own listener and fetches a URL projected for it at that moment,
+   * so the URL is fresh however long the card sat open.
+   *
+   * @returns a handle for the login in flight, or `undefined` on failure.
+   */
+  startBrowserLogin: () => Promise<BrowserLoginHandle | undefined>
+  /**
    * Values the host already has, to start the fields with.
    *
-   * Fills the inputs; it does not submit, does not hide the form, and every
+   * Fills the inputs; it does not submit, does not hide the card, and every
    * field stays editable. The point is to save the person copying three values
    * out of their shell — not to skip the form.
    */
   readPrefill: () => Promise<CredentialPrefill>
-  /**
-   * Clear the stored credentials.
-   *
-   * Only invoked from the clear button, which renders only when credentials
-   * already exist — there is nothing to clear otherwise.
-   */
+  /** Clear the stored credentials. */
   clear: () => Promise<SaveVerdict>
-  /**
-   * Withdraw the form after saving — restores the ordinary composer.
-   *
-   * Used by the success path, where there is nothing to decline.
-   */
+  /** Withdraw the card after saving — restores the ordinary composer. */
   close: () => void
   /**
-   * Decline: withdraw the form and tell the host this request was refused.
+   * Decline: withdraw the card and tell the host this request was refused.
    *
    * The difference matters. Without it the host cannot tell "the person said
    * no" from "the person has not answered", and a model whose call failed has
@@ -122,12 +117,10 @@ export type CredentialRequestFormProps =
   & InjectFace<CredentialRequestFormInjected>
 
 /**
- * The masked credential form.
+ * The credential card.
  *
- * Submitting saves through the Host route; the form then closes itself, and the
- * chip flipping to the account name is the feedback that it worked. There is no
- * request behind an open form — a chip opened it — so nothing else takes it
- * down.
+ * Submitting saves through the Host route; the card then closes itself, and the
+ * chip flipping to the account name is the feedback that it worked.
  */
 export function CredentialRequestForm(props: CredentialRequestFormProps): ReactNode {
   const t = props.t
@@ -138,65 +131,27 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
   const [token, setToken] = useState('')
   const [saving, setSaving] = useState(false)
   const [clearing, setClearing] = useState(false)
-  const [error, setError] = useState<string | undefined>(undefined)
-  /**
-   * Whether the fields were seeded from the environment.
-   *
-   * Shown so the person knows where the values came from — a credential that
-   * silently appeared in a field is worse than an empty one, because they
-   * cannot tell whether to trust it.
-   */
+  /** A failure of whichever route produced it; each section renders its own. */
+  const [browserError, setBrowserError] = useState<string | undefined>(undefined)
+  const [manualError, setManualError] = useState<string | undefined>(undefined)
+  /** Whether the fields were seeded from the environment, so the notice is honest. */
   const [prefilled, setPrefilled] = useState(false)
-  /**
-   * The browser-login entry, once the host has started one and this page has
-   * proved it can reach the listener.
-   *
-   * `undefined` while that is still being decided, and `null` once it is
-   * decided against — the distinction matters, because "still checking" must
-   * not render the entry and "cannot" must not either, but only one of them
-   * resolves into it appearing.
-   */
-  const [browserLogin, setBrowserLogin] = useState<BrowserLoginHandle | null | undefined>(undefined)
 
-  /**
-   * Which page the card is on.
-   *
-   * `choose` is the first page: the browser entry, if this deployment has one,
-   * and the way to the manual form. `manual` is the AK/SK form. `waiting` is a
-   * browser login in flight.
-   *
-   * Where it opens depends on whether a credential is already stored — see
-   * {@link startPage}. `undefined` is "not decided yet", and renders the card's
-   * frame with neither page's body, which is what stops the fields appearing
-   * and being replaced a moment later.
-   */
-  const [page, setPage] = useState<'choose' | 'manual' | 'waiting' | undefined>(undefined)
-
-  /** Seconds left before the login can no longer complete; `undefined` when idle. */
+  const [login, setLogin] = useState<BrowserLoginHandle | null | undefined>(undefined)
+  const [phase, setPhase] = useState<LoginPhase>('checking')
   const [secondsLeft, setSecondsLeft] = useState<number | undefined>(undefined)
 
   /**
-   * Whether a credential is already stored, as of this open.
+   * Whether a credential is stored, read live rather than captured.
    *
-   * Read from the status the chips read, so the card and the chip agree about
-   * whether there is anything to show. Captured by the probe effect below,
-   * whose empty dependency list makes it the value at mount — "was there a
-   * credential when this card opened", which is the question the first page
-   * answers.
+   * Live because the card changes state under the person's hands: a successful
+   * save or login moves it to the signed-in view without a reopen, and a clear
+   * moves it back.
    */
-  const hasCredentials = status.hasAccessKey || status.hasSecretKey
+  const signedIn = status.hasAccessKey || status.hasSecretKey
 
-  /**
-   * Whether the person has started filling the manual form.
-   *
-   * The probe is fast on the deployments this works on and slow on the ones it
-   * does not, so its answer can arrive after someone has begun typing. When it
-   * does, the choice page must not replace the form under their cursor.
-   */
-  const interacted = useRef(false)
-
-  // Seed once, on open. `didPrefill` rather than a dependency: the form can
-  // re-render as the person types, and a re-run would overwrite their edits.
+  // Seed the fields once, on open. The form re-renders as the person types, so
+  // a re-run would overwrite their edits.
   useEffect(() => {
     let live = true
     void props.readPrefill().then((prefill) => {
@@ -209,83 +164,96 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
       setPrefilled(true)
     }).catch(() => { /* no prefill is the ordinary case */ })
     return () => { live = false }
-    // Runs once per mount: the interaction's key changes on reopen, which
-    // remounts the component, so a fresh form re-reads and an edited one does not.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Ask whether the browser-login path works here, once per open. Deliberately
-  // not cached: reachability depends on a VPN or a tunnel that may have been
-  // set up since the last attempt.
-  //
-  // The same call settles which page the card opens on, because both come from
-  // the same answer and doing them apart would show one then the other.
+  // Ask whether the browser route works here, once per open. This binds no
+  // lasting resource: the host borrows a port, this page fetches it, and the
+  // port goes back. Nothing is kept for a login that may never be asked for.
   useEffect(() => {
-    let live = true
-    // Captured at mount: the first page answers "did this card open onto a
-    // credential that already exists", and the status can change while it is
-    // open — a save, a login, a clear — without that changing where it opened.
-    const alreadyConfigured = status.hasAccessKey || status.hasSecretKey
-    void props.startBrowserLogin().then((handle) => {
-      if (!live) {
-        // The form closed while the probe was in flight. A listener is bound
-        // on the host, so it has to be released — nothing else will.
-        handle?.cancel()
-        return
-      }
-      setBrowserLogin(handle ?? null)
-      if (interacted.current) return
-      // Which page to open on is a rule of its own — see `./start-page.ts` for
-      // the table and why an already-configured card opens on the form.
-      setPage(startPage({
-        browserAvailable: handle !== null,
-        alreadyConfigured,
-      }))
+    const controller = new AbortController()
+    void props.probeBrowserRoute(controller.signal).then((reachable) => {
+      if (controller.signal.aborted) return
+      setPhase(reachable ? 'ready' : 'unsupported')
     }).catch(() => {
-      if (!live) return
-      // Unreachable: the card is the manual form, as it has always been.
-      setBrowserLogin(null)
-      if (!interacted.current) setPage('manual')
+      if (!controller.signal.aborted) setPhase('unsupported')
     })
-    return () => { live = false }
+    // Aborting stops a loopback request whose answer nobody is waiting for any
+    // more. The host's port is not released by this — it never learns the card
+    // went away — but its own window closes the port regardless.
+    return () => { controller.abort() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Release the host's listener if the form goes away without the login being
-  // used. Without this a closed form would leave a port bound until the next
-  // login or a plugin reload.
-  useEffect(() => () => { browserLogin?.cancel() }, [browserLogin])
+  /**
+   * Whether this card is still on screen.
+   *
+   * A start that is in flight when the card closes must not be forgotten: the
+   * host binds its listener before it answers, so a request whose reply nobody
+   * reads leaves a port bound until the login's own deadline — ten minutes —
+   * expires. Read after the await, alongside the handle it carried.
+   *
+   * Re-armed in the effect body, not just set once. This effect is keyed on the
+   * handle, so it re-runs when a login starts or is cancelled; a flag only ever
+   * lowered in the cleanup would stay `false` after that re-run, and the next
+   * login would close its own tab and release its port on the spot.
+   */
+  const mounted = useRef(true)
 
-  // Count down to the moment the callback stops being possible. Driven by the
-  // service's own `expires_in`, so the number on screen and the deadline the
+  // Release the host's listener whenever the card goes away without the login
+  // being used. Without this a closed card leaves a port bound.
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      login?.cancel()
+    }
+  }, [login])
+
+  // Count down to the moment the callback stops being possible, from the
+  // service's own `expires_in` — so the number on screen and the deadline the
   // listener enforces agree. Ticks on a wall-clock difference rather than by
   // decrementing, so a throttled background tab does not drift.
   useEffect(() => {
-    if (page !== 'waiting' || secondsLeft === undefined) return
+    // A running login with no countdown has nothing to count: the host reports
+    // a window, and a client that did not receive one must not invent a
+    // deadline of zero — that would expire the login on its first tick.
+    if (phase !== 'running' || secondsLeft === undefined) return
     const deadline = Date.now() + secondsLeft * 1000
     const timer = window.setInterval(() => {
-      setSecondsLeft(Math.max(0, Math.round((deadline - Date.now()) / 1000)))
+      const left = Math.max(0, Math.round((deadline - Date.now()) / 1000))
+      setSecondsLeft(left)
+      if (left === 0) {
+        // The window closed: the callback can no longer arrive. The listener
+        // has already closed itself, so this only has to say so.
+        window.clearInterval(timer)
+        setPhase('ready')
+        setBrowserError(t('form.browser.expired'))
+      }
     }, 1000)
     return () => { window.clearInterval(timer) }
-    // Seeded once when the wait begins; the tick recomputes from the deadline,
-    // so re-running on every `secondsLeft` change would restart the clock.
+    // Seeded when the wait begins; the tick recomputes from the deadline, so
+    // re-running on each change would restart the clock.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page])
+  }, [phase])
+
+  // Drop the countdown when a login ends, so a later attempt starts fresh.
+  useEffect(() => {
+    if (phase !== 'running') setSecondsLeft(undefined)
+  }, [phase])
 
   // The login's outcome, written by the host when the credential lands. Read
-  // from the document rather than awaited, because the person may be at the
-  // cloud for minutes.
+  // from the document rather than awaited: the person may be at the cloud for
+  // minutes, so there is no request to hold.
   const outcomeRaw = props.useLoginOutcome(snapshot => snapshot)
 
   /**
-   * The outcome already recorded when this form opened.
+   * The outcome already recorded when this card opened.
    *
-   * The document keeps the last login's outcome, so a form opened later would
-   * otherwise react to a result that has nothing to do with it: after a
-   * successful login the next open would close itself on the spot, and after a
-   * failed one it would show that error before the person typed anything.
-   * Baselines are per mount, which is per open — the interaction's key changes
-   * on reopen, so the component remounts.
+   * The document keeps the last login's outcome, so a card opened later would
+   * otherwise react to a result that has nothing to do with it: after a success
+   * the next open would close itself on the spot, and after a failure it would
+   * show that error before the person did anything.
    */
   const outcomeAtMount = useRef<string | null>(null)
   if (outcomeAtMount.current === null) outcomeAtMount.current = outcomeRaw
@@ -295,72 +263,107 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
     const outcome = decodeOutcome(outcomeRaw)
     if (outcome === undefined) return
     if (outcome.kind === 'succeeded') {
-      // The store now holds a verified credential, so the form's job is done.
+      // The store holds a verified credential, so the card's job is done. The
+      // signed-in view is what the next open shows.
       setAk(''); setSk(''); setToken('')
       close()
       return
     }
-    // Back to the first page rather than the manual form: the failure is shown
-    // there, and the person can pick either route again — including retrying
-    // the browser one, which is what a timeout calls for.
-    setPage(browserLogin ? 'choose' : 'manual')
-    setSecondsLeft(undefined)
-    setError(outcome.kind === 'failed' && outcome.error !== ''
-      ? t('form.browser.failed') + outcome.error
-      : undefined)
+    // Failed. Back to a usable button, with the reason in the browser section —
+    // the inputs were only disabled for the duration of the attempt.
+    setPhase('ready')
+    setBrowserError(outcome.error === '' ? t('form.browser.failed') : outcome.error)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [outcomeRaw])
 
-  const onBrowserLogin = (): void | Promise<void> => {
-    if (browserLogin === null || browserLogin === undefined) return
-    setError(undefined)
-    // Opened before the page flips, so a popup blocker's refusal is attributed
-    // to the click rather than to a later render.
-    if (!openLoginWindow(browserLogin.loginUrl)) {
-      setError(t('form.browser.blocked'))
+  /**
+   * Start a sign-in, because the person asked for one.
+   *
+   * The URL is fetched now rather than when the card opened: it names the port
+   * this login binds, and the service only promises it for a window. A card
+   * that sat open for a while still offers a URL that works, which is the whole
+   * reason probe and start are separate.
+   */
+  const onBrowserLogin = async (): Promise<void> => {
+    if (phase === 'running' || phase === 'starting') return
+    setBrowserError(undefined)
+
+    // The tab is opened before anything is awaited, because a browser only
+    // allows a popup while the user gesture is live and the gesture does not
+    // survive an `await`. The login URL cannot exist yet — the host has not
+    // bound the port it names — so the tab is opened blank and pointed at it a
+    // moment later. Fetching the URL first is what a blocker would refuse.
+    const tab = openLoginWindow()
+    if (tab === undefined) {
+      setBrowserError(t('form.browser.blocked'))
       return
     }
-    setPage('waiting')
-    setSecondsLeft(browserLogin.expiresInSeconds)
+
+    setPhase('starting')
+    const handle = await props.startBrowserLogin()
+    if (!mounted.current) {
+      // The card closed while the host was binding. The handle is the only
+      // thing that can release that port, and nothing else holds a reference.
+      tab.close()
+      handle?.cancel()
+      return
+    }
+    if (handle === undefined) {
+      // The host could not bind or reach the service. Close the blank tab so
+      // the person is not left with one, and return to a pressable button.
+      tab.close()
+      setPhase('ready')
+      setBrowserError(t('form.browser.startFailed'))
+      return
+    }
+    tab.navigate(handle.loginUrl)
+    setLogin(handle)
+    setPhase('running')
+    setSecondsLeft(handle.expiresInSeconds > 0 ? handle.expiresInSeconds : undefined)
   }
 
   /**
-   * Abandon the browser login.
+   * Abandon the login in flight.
    *
-   * This is a cancel, not a dismissal: the card is up because a tool call is
-   * blocked on it, so closing it has to answer that call. `cancel` does both —
-   * it records the refusal against the request token (so the tool stops
-   * asking) and withdraws the interaction — and it releases the host's
-   * listener, whose URL is dead the moment this card goes away.
+   * Releases the host's listener — the URL on screen is dead from this moment —
+   * and returns the button, so the person can try again or fall back to pasting
+   * a key. Not a refusal of the card itself: `取消` does that, and it is a
+   * separate button below.
    */
-  const onCancelWaiting = (): void => {
-    onCancel()
-  }
+  const onCancelLogin = useCallback((): void => {
+    login?.cancel()
+    setLogin(undefined)
+    setPhase('ready')
+    setBrowserError(undefined)
+  }, [login])
 
-  /** Reopen the sign-in tab after the person closed it by accident. */
-  const onReopen = (): void => {
-    if (browserLogin === null || browserLogin === undefined) return
-    if (!openLoginWindow(browserLogin.loginUrl)) setError(t('form.browser.blocked'))
+  /** Put the sign-in URL on the clipboard when the tab did not open. */
+  const onCopyLink = (): void => {
+    if (login === null || login === undefined) return
+    void navigator.clipboard.writeText(login.loginUrl).then(
+      () => { setBrowserError(undefined) },
+      // A denied clipboard — no permission, or an insecure origin — leaves the
+      // person with nothing, so say what happened rather than failing silently.
+      () => { setBrowserError(t('form.browser.copyFailed')) },
+    )
   }
 
   const onSubmit = async (event: { preventDefault: () => void }): Promise<void> => {
     event.preventDefault()
     setSaving(true)
-    setError(undefined)
+    setManualError(undefined)
     try {
       const verdict = await save(ak, sk, token === '' ? undefined : token)
       if (!verdict.ok) {
-        setError(verdict.error ?? t('form.failed'))
+        setManualError(verdict.error ?? t('form.failed'))
         return
       }
       // Saved. Clearing the fields keeps a rejected secret out of the DOM for
-      // the moment between the Host's answer and this form unmounting.
+      // the moment between the Host's answer and this card unmounting.
       setAk(''); setSk(''); setToken('')
-      // The form has served its purpose the moment the chip can show the
-      // account name.
       close()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setManualError(err instanceof Error ? err.message : String(err))
     } finally {
       setSaving(false)
     }
@@ -368,48 +371,43 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
 
   const onClear = async (): Promise<void> => {
     setClearing(true)
-    setError(undefined)
+    setManualError(undefined)
     try {
       const verdict = await clear()
-      if (!verdict.ok) {
-        setError(verdict.error ?? t('form.clear.failed'))
-        return
-      }
-      // Cleared, so the question is once again how to authenticate — which is
-      // the choice page, and the only route to the browser login from here.
-      // See `./start-page.ts`.
-      if (!interacted.current) {
-        setPage(afterClear({ browserAvailable: browserLogin !== null && browserLogin !== undefined }))
-      }
+      // A successful clear flips the card to the signed-out view on its own:
+      // `signedIn` reads the status, which the route has just rewritten. That
+      // is where both routes are offered again.
+      if (!verdict.ok) setManualError(verdict.error ?? t('form.clear.failed'))
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setManualError(err instanceof Error ? err.message : String(err))
     } finally {
       setClearing(false)
     }
   }
 
   const onCancel = (): void => {
-    // The form is going away, so the host's login listener has no one left to
-    // serve. The unmount effect also covers this, but releasing here means the
-    // port is free before the host is told the request was declined.
-    browserLogin?.cancel()
+    // The card is going away, so the host's login listener has no one left to
+    // serve. The unmount effect covers this too, but releasing here frees the
+    // port before the host is told the request was declined.
+    login?.cancel()
     cancel()
   }
 
+  // ── Styles ────────────────────────────────────────────────────────────────
+
   const fieldStyle: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6 }
   const labelStyle: React.CSSProperties = {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 10,
-    fontSize: 12,
-    lineHeight: '18px',
+    fontSize: 11,
+    lineHeight: '16px',
     fontWeight: 500,
-    color: 'var(--dsw-alias-label-secondary)',
+    letterSpacing: '0.04em',
+    textTransform: 'uppercase',
+    color: 'var(--dsw-alias-label-tertiary)',
   }
-  const inputStyle: React.CSSProperties = {
+  const inputStyle = (disabled: boolean): React.CSSProperties => ({
     boxSizing: 'border-box',
     width: '100%',
-    height: 32,
+    height: 34,
     padding: '0 10px',
     border: '0.5px solid var(--dsw-alias-border-l4)',
     borderRadius: 8,
@@ -418,25 +416,50 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
     lineHeight: '22px',
     background: 'var(--dsw-alias-bg-layer-1)',
     color: 'var(--dsw-alias-label-primary)',
-  }
-  const buttonStyle = (disabled: boolean): React.CSSProperties => ({
-    height: 32,
-    padding: '0 14px',
-    border: 'none',
+    opacity: disabled ? 0.5 : 1,
+    cursor: disabled ? 'not-allowed' : 'text',
+  })
+  const buttonStyle = (disabled: boolean, kind: 'primary' | 'secondary' | 'quiet' = 'secondary'):
+  React.CSSProperties => ({
+    height: 34,
+    padding: '0 16px',
     borderRadius: 8,
     font: 'inherit',
     fontSize: 14,
     cursor: disabled ? 'default' : 'pointer',
-    opacity: disabled ? 0.5 : 1,
+    opacity: disabled ? 0.45 : 1,
+    border: kind === 'primary' ? 'none' : '0.5px solid var(--dsw-alias-border-l4)',
+    background: kind === 'primary'
+      ? 'var(--dsw-alias-button-primary-fill)'
+      : kind === 'quiet' ? 'transparent' : 'var(--dsw-alias-bg-layer-1)',
+    color: kind === 'primary'
+      ? 'var(--dsw-alias-label-primary-foreground)'
+      : 'var(--dsw-alias-label-primary)',
   })
+  const divider = (text: string): ReactNode => (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      <span style={{ flex: 1, height: 1, background: 'var(--dsw-alias-border-l4)' }} />
+      <span style={{ fontSize: 12, color: 'var(--dsw-alias-label-tertiary)' }}>{text}</span>
+      <span style={{ flex: 1, height: 1, background: 'var(--dsw-alias-border-l4)' }} />
+    </div>
+  )
+  const notice: React.CSSProperties = {
+    margin: 0,
+    fontSize: 12,
+    lineHeight: '18px',
+    color: 'var(--dsw-alias-state-warn-label)',
+  }
 
   const busy = saving || clearing
-  const disabled = busy || !ak || !sk
+  /** While a login runs, the other route is disabled — both write one record. */
+  const manualDisabled = busy || phase === 'running'
+  const submitDisabled = manualDisabled || !ak || !sk
+  const button: BrowserButtonState = browserButton(phase, secondsLeft !== undefined)
 
   return (
     <div
       role="group"
-      aria-label={t('form.title.manual')}
+      aria-label={t('form.title')}
       style={{
         padding: '6px calc(var(--dsh-composer-side-clearance) + 16px) 10px',
         display: 'flex',
@@ -455,159 +478,113 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
           padding: '16px 20px',
           display: 'flex',
           flexDirection: 'column',
-          gap: 12,
+          gap: 14,
         }}
       >
-        {/* ── Page: choose ───────────────────────────────────────────────
-            The first page, and only reached when this deployment can complete
-            a browser login. Everywhere else the card opens straight onto the
-            manual form and looks exactly as it did before this feature. */}
-        {page === 'choose' && (
+        <span style={{ fontSize: 14, fontWeight: 600, lineHeight: '22px' }}>
+          {t('form.title')}
+        </span>
+
+        {signedIn ? (
+          /* ── Signed in ──────────────────────────────────────────────────
+             What is stored, and the one action that matters: leaving. The
+             inputs are absent because someone with a credential is not being
+             asked for one. */
           <>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <span style={{ fontSize: 14, fontWeight: 500, lineHeight: '22px' }}>
-                {t('form.intro')}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span
+                aria-hidden
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: '50%',
+                  background: 'var(--dsw-alias-state-success-primary)',
+                  flex: 'none',
+                }}
+              />
+              <span style={{ fontSize: 14, lineHeight: '22px' }}>
+                {status.accessKeyIdHint === '' ? t('form.signedIn') : status.accessKeyIdHint}
               </span>
             </div>
-
-            {error !== undefined && (
-              <p style={{ margin: 0, fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-state-warn-label)' }}>
-                {error}
-              </p>
-            )}
-
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button type="button" onClick={() => { void onBrowserLogin() }}
-                style={{
-                  ...buttonStyle(false),
-                  background: 'var(--dsw-alias-button-primary-fill)',
-                  color: 'var(--dsw-alias-label-primary-foreground)',
-                }}>
-                {t('form.browser.action')}
-              </button>
-              <button type="button" onClick={() => { setPage('manual'); setError(undefined) }}
-                style={{
-                  ...buttonStyle(false),
-                  background: 'transparent',
-                  color: 'var(--dsw-alias-label-primary)',
-                  border: '0.5px solid var(--dsw-alias-border-l4)',
-                }}>
-                {t('form.browser.aksk')}
-              </button>
-              {/* The only way out of the card: it takes over the composer, so
-                  "just ignore it" is not something the person can do. Worded
-                  as declining the *request* rather than dismissing a panel,
-                  because that is what it reports to the blocked tool call. */}
-              <button type="button" onClick={onCancel}
-                style={{
-                  ...buttonStyle(false),
-                  background: 'transparent',
-                  color: 'var(--dsw-alias-label-primary)',
-                  border: '0.5px solid var(--dsw-alias-border-l4)',
-                  marginLeft: 'auto',
-                }}>
-                {t('form.browser.decline')}
+            <div style={{ display: 'flex' }}>
+              <button type="button" onClick={() => { void onClear() }} disabled={busy}
+                style={buttonStyle(busy)}>
+                {clearing ? t('form.clearing') : t('form.logout')}
               </button>
             </div>
+            {manualError !== undefined && <p style={notice}>{manualError}</p>}
           </>
-        )}
-
-        {/* ── Page: waiting ──────────────────────────────────────────────
-            A browser login is in flight. The spinner says work is happening;
-            the countdown says how long it can. Without the countdown this is
-            an open-ended spinner that eventually just stops, which reads as a
-            hang rather than as an expiry. */}
-        {page === 'waiting' && (
+        ) : (
+          /* ── Signed out ─────────────────────────────────────────────────
+             Both routes, side by side. */
           <>
-            {/* Text, then the spinner under it. The reverse — a spinner beside
-                a line of text — reads as a status bar rather than as a wait,
-                and the countdown needs the full width to sit opposite. */}
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, padding: '8px 0' }}>
-              <span role="status" style={{ fontSize: 14, fontWeight: 500, lineHeight: '22px' }}>
-                {t('form.browser.waiting')}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>
+                {t('form.browser.section')}
               </span>
-              <span className={SPINNER_CLASS} style={{ width: 28, height: 28 }} aria-hidden />
-              {secondsLeft !== undefined && (
-                <span style={{
-                  fontSize: 13,
-                  fontVariantNumeric: 'tabular-nums',
-                  color: 'var(--dsw-alias-label-tertiary)',
-                }}>
-                  {t('form.browser.countdown', { time: formatCountdown(secondsLeft) })}
+
+              {/* The line above the button reports the attempt; the line below
+                  is the standing instruction. Centred while running, because
+                  the countdown is the thing being watched. */}
+              {phase === 'running' && secondsLeft !== undefined && (
+                <span role="status" style={{ fontSize: 13, lineHeight: '20px', textAlign: 'center' }}>
+                  {t('form.browser.running', { time: formatCountdown(secondsLeft) })}
                 </span>
               )}
-            </div>
+              {phase === 'checking' && (
+                <span style={{ fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' }}>
+                  {t('form.browser.checking')}
+                </span>
+              )}
+              {phase === 'unsupported' && (
+                <span role="status" style={notice}>{t('form.browser.unsupported')}</span>
+              )}
 
-            {error !== undefined && (
-              <p style={{ margin: 0, fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-state-warn-label)' }}>
-                {error}
-              </p>
-            )}
-
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button type="button" onClick={onCancelWaiting}
-                style={{
-                  ...buttonStyle(false),
-                  background: 'transparent',
-                  color: 'var(--dsw-alias-label-primary)',
-                  border: '0.5px solid var(--dsw-alias-border-l4)',
-                }}>
-                {t('form.dismiss')}
-              </button>
-              {/* The person may have closed the tab by accident. Reopening is
-                  better than cancelling and starting over, which would take a
-                  new port. */}
-              <button type="button" onClick={onReopen}
-                style={{
-                  ...buttonStyle(false),
-                  background: 'transparent',
-                  color: 'var(--dsw-alias-label-primary)',
-                  border: '0.5px solid var(--dsw-alias-border-l4)',
-                  marginLeft: 'auto',
-                }}>
-                {t('form.browser.reopen')}
-              </button>
-            </div>
-          </>
-        )}
-
-        {/* ── Page: undecided ────────────────────────────────────────────
-            The probe has not answered yet, so which page this becomes is
-            unknown. Rendering either one here is what produced a visible
-            fault: the AK/SK fields appeared, the person began reading them,
-            and the choice page replaced them a second later. A loading state
-            is the honest thing to show when the answer is not in — and on a
-            deployment where the probe works it lasts well under a frame. */}
-        {page === undefined && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span className={SPINNER_CLASS} style={{ width: 16, height: 16 }} aria-hidden />
-            <span role="status" style={{ fontSize: 14, lineHeight: '22px', color: 'var(--dsw-alias-label-secondary)' }}>
-              {t('form.checking')}
-            </span>
-          </div>
-        )}
-
-        {/* ── Page: manual ───────────────────────────────────────────────
-            The AK/SK form — unchanged, and where the card settles when the
-            probe finds no browser path on this deployment. */}
-        {page === 'manual' && (
-          <>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <span style={{ fontSize: 14, fontWeight: 500, lineHeight: '22px' }}>
-                {t('form.title.manual')}
-              </span>
-              {prefilled && (
-                <span
-                  role="note"
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={phase === 'running' ? onCancelLogin : onBrowserLogin}
+                  disabled={button.disabled}
                   style={{
-                    fontSize: 12,
-                    lineHeight: '18px',
-                    color: 'var(--dsw-alias-state-warn-label)',
+                    ...buttonStyle(button.disabled, button.disabled ? 'secondary' : 'primary'),
+                    flex: 1,
                   }}
                 >
-                  {t('form.prefilledFromEnv')}
+                  {t(button.label)}
+                </button>
+              </div>
+
+              {phase === 'running' && (
+                <span style={{ fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' }}>
+                  {t('form.browser.notOpened')}{' '}
+                  <button
+                    type="button"
+                    onClick={onCopyLink}
+                    style={{
+                      border: 'none',
+                      background: 'none',
+                      padding: 0,
+                      font: 'inherit',
+                      color: 'var(--dsw-alias-button-primary-fill)',
+                      textDecoration: 'underline',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {t('form.browser.copyLink')}
+                  </button>
                 </span>
               )}
+
+              {browserError !== undefined && <p style={notice}>{browserError}</p>}
+            </div>
+
+            {divider(t('form.or'))}
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>
+                {t('form.manual.section')}
+              </span>
+              {prefilled && <p style={notice}>{t('form.prefilledFromEnv')}</p>}
               <span style={{ fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' }}>
                 {t('section.credentials.hint.prefix')}{' '}
                 <a
@@ -620,108 +597,47 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
                 </a>{' '}
                 {t('section.credentials.hint.suffix')}
               </span>
-            </div>
 
-            <div style={fieldStyle}>
-              <span style={labelStyle}>
-                {t('section.field.accessKey')}
-                {status.accessKeyIdHint && (
-                  <span style={{ color: 'var(--dsw-alias-label-tertiary)', fontWeight: 400 }}>
-                    ({status.accessKeyIdHint})
-                  </span>
-                )}
-              </span>
-              <input type="password" value={ak} onChange={e => { interacted.current = true; setAk(e.target.value) }}
-                style={inputStyle} placeholder={t('section.field.accessKey.placeholder')}
-                aria-label={t('section.field.accessKey')} autoComplete="off" autoFocus />
-            </div>
-            <div style={fieldStyle}>
-              <span style={labelStyle}>{t('section.field.secretKey')}</span>
-              <input type="password" value={sk} onChange={e => { interacted.current = true; setSk(e.target.value) }}
-                style={inputStyle} placeholder={t('section.field.secretKey.placeholder')}
-                aria-label={t('section.field.secretKey')} autoComplete="off" />
-            </div>
-            <div style={fieldStyle}>
-              <span style={labelStyle}>{t('section.field.token')}</span>
-              <input type="password" value={token} onChange={e => { interacted.current = true; setToken(e.target.value) }}
-                style={inputStyle} placeholder={t('section.field.token.placeholder')}
-                aria-label={t('section.field.token')} autoComplete="off" />
-            </div>
+              <div style={fieldStyle}>
+                <span style={labelStyle}>{t('section.field.accessKey')}</span>
+                <input type="password" value={ak} disabled={manualDisabled}
+                  onChange={e => setAk(e.target.value)}
+                  style={inputStyle(manualDisabled)}
+                  placeholder={t('section.field.accessKey.placeholder')}
+                  aria-label={t('section.field.accessKey')} autoComplete="off" autoFocus />
+              </div>
+              <div style={fieldStyle}>
+                <span style={labelStyle}>{t('section.field.secretKey')}</span>
+                <input type="password" value={sk} disabled={manualDisabled}
+                  onChange={e => setSk(e.target.value)}
+                  style={inputStyle(manualDisabled)}
+                  placeholder={t('section.field.secretKey.placeholder')}
+                  aria-label={t('section.field.secretKey')} autoComplete="off" />
+              </div>
+              <div style={fieldStyle}>
+                <span style={labelStyle}>{t('section.field.token')}</span>
+                <input type="password" value={token} disabled={manualDisabled}
+                  onChange={e => setToken(e.target.value)}
+                  style={inputStyle(manualDisabled)}
+                  placeholder={t('section.field.token.placeholder')}
+                  aria-label={t('section.field.token')} autoComplete="off" />
+              </div>
 
-            {error !== undefined && (
-              <p style={{ margin: 0, fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-state-warn-label)' }}>
-                {error}
-              </p>
-            )}
+              {manualError !== undefined && <p style={notice}>{manualError}</p>}
 
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button type="submit" disabled={disabled}
-                style={{
-                  ...buttonStyle(disabled),
-                  background: 'var(--dsw-alias-button-primary-fill)',
-                  color: 'var(--dsw-alias-label-primary-foreground)',
-                }}>
-                {saving ? t('section.credentials.saving') : t('form.submit')}
-              </button>
-              {/* cancel stays on every page, because this card is a takeover of
-                  the composer rather than a banner: while it is up the person
-                  cannot type or send, so declining has to be reachable from
-                  wherever they are standing. back is added beside it only when
-                  the probe proved there is a choice page to return to. */}
-              <button type="button" onClick={onCancel} disabled={busy}
-                style={{
-                  ...buttonStyle(busy),
-                  background: 'transparent',
-                  color: 'var(--dsw-alias-label-primary)',
-                  border: '0.5px solid var(--dsw-alias-border-l4)',
-                }}>
-                {t('form.dismiss')}
-              </button>
-              {browserLogin !== null && browserLogin !== undefined && (
-                <button type="button" onClick={() => { setPage('choose'); setError(undefined) }} disabled={busy}
-                  style={{
-                    ...buttonStyle(busy),
-                    background: 'transparent',
-                    color: 'var(--dsw-alias-label-primary)',
-                    border: '0.5px solid var(--dsw-alias-border-l4)',
-                  }}>
-                  {t('form.back')}
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="submit" disabled={submitDisabled}
+                  style={buttonStyle(submitDisabled, 'primary')}>
+                  {saving ? t('section.credentials.saving') : t('form.submit')}
                 </button>
-              )}
-              {hasCredentials && (
-                <button type="button" onClick={() => { void onClear() }} disabled={busy}
-                  style={{
-                    ...buttonStyle(busy),
-                    background: 'transparent',
-                    color: 'var(--dsw-alias-label-primary)',
-                    border: '0.5px solid var(--dsw-alias-border-l4)',
-                    marginLeft: 'auto',
-                  }}>
-                  {clearing ? t('form.clearing') : t('form.clear')}
+                <button type="button" onClick={onCancel} disabled={busy} style={buttonStyle(busy)}>
+                  {t('form.dismiss')}
                 </button>
-              )}
+              </div>
             </div>
           </>
         )}
       </form>
     </div>
   )
-}
-
-/**
- * Render a countdown as `m:ss`.
- *
- * Language-neutral on purpose: the surrounding sentence is localised, and a
- * number plus a unit needs no translation to read — whereas spelling out
- * "minutes"/"分" would put a second copy of the same unit in both dictionaries
- * for no gain. Tabular figures are applied at the call site so the digits do
- * not jitter as they change.
- *
- * @param seconds - seconds remaining.
- */
-function formatCountdown(seconds: number): string {
-  const whole = Math.max(0, Math.floor(seconds))
-  const minutes = Math.floor(whole / 60)
-  const rest = whole % 60
-  return `${String(minutes)}:${String(rest).padStart(2, '0')}`
 }

@@ -120,9 +120,16 @@ beforeEach(() => {
  * back out of the redirect URI — which is what a service projecting a callback
  * does.
  */
-function stubContract(): void {
+function stubContract(): { projected: { address: string } } {
+  const projected = { address: '' }
   vi.stubGlobal('fetch', (input: string | URL | Request) => {
     const url = new URL(String(input))
+    // The port the service was told to project the callback onto. Recorded so a
+    // test can post a credential to the listener; the login URL does not carry
+    // it, because the service projects the port away.
+    if (url.pathname !== '/v1/providers') {
+      projected.address = `127.0.0.1:${new URL(url.searchParams.get('redirect_uri') ?? '').port}`
+    }
     const body = url.pathname === '/v1/providers'
       ? {
         providers: [{
@@ -138,7 +145,7 @@ function stubContract(): void {
         delivery: 'out_of_band',
         login_url: 'https://example.invalid/login',
         callback: {
-          address: `127.0.0.1:${new URL(url.searchParams.get('redirect_uri') ?? '').port}`,
+          address: projected.address,
           path: '/',
           method: 'POST',
           content_type: 'application/json',
@@ -152,6 +159,7 @@ function stubContract(): void {
       status: 200, headers: { 'content-type': 'application/json' },
     }))
   })
+  return { projected }
 }
 
 /**
@@ -163,10 +171,9 @@ function stubContract(): void {
  */
 const realFetch = globalThis.fetch
 
-/** Deliver a credential to the port the probe URL names. */
-async function deliver(probeUrl: string, body: unknown): Promise<number> {
-  const target = new URL(probeUrl)
-  const response = await realFetch(`http://${target.host}/`, {
+/** Deliver a credential to the address a login bound. */
+async function deliver(address: string, body: unknown): Promise<number> {
+  const response = await realFetch(`http://${address}/`, {
     method: 'POST',
     headers: {
       origin: 'https://devstation.connect.huaweicloud.com',
@@ -182,17 +189,15 @@ const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 4
 
 describe('a completed browser login releases the blocked tool call', () => {
   it('settles the pending form request, not just the card', async () => {
-    stubContract()
+    const { projected } = stubContract()
     const open = mount()
 
     // A tool call blocks on the form, which is why the card is on screen.
     const pending = open('session-1')
     expect(pending).toBeDefined()
 
-    const started = await (await post('/api/aishell/credentials/login/start')).json() as {
-      probeUrl: string
-    }
-    expect(await deliver(started.probeUrl, {
+    await post('/api/aishell/credentials/login/start')
+    expect(await deliver(projected.address, {
       access: 'AK', secret: 'SK', securitytoken: 'TOKEN',
     })).toBe(200)
     await settle()
@@ -205,12 +210,10 @@ describe('a completed browser login releases the blocked tool call', () => {
   })
 
   it('records a success the browser half can read', async () => {
-    stubContract()
+    const { projected } = stubContract()
     mount()
-    const started = await (await post('/api/aishell/credentials/login/start')).json() as {
-      probeUrl: string
-    }
-    await deliver(started.probeUrl, { access: 'AK', secret: 'SK' })
+    await post('/api/aishell/credentials/login/start')
+    await deliver(projected.address, { access: 'AK', secret: 'SK' })
     await settle()
 
     const recorded = mutateCalls
@@ -226,15 +229,13 @@ describe('a completed browser login releases the blocked tool call', () => {
     // A failure is not an answer: the person may switch to pasting a key, and
     // neither route has been refused. Settling here would tell the model the
     // user declined something they never saw.
-    stubContract()
+    const { projected } = stubContract()
     const open = mount()
     const pending = open('session-1')
 
-    const started = await (await post('/api/aishell/credentials/login/start')).json() as {
-      probeUrl: string
-    }
+    await post('/api/aishell/credentials/login/start')
     // A payload missing a field the schema promises: the login fails.
-    await deliver(started.probeUrl, { access: 'AK' })
+    await deliver(projected.address, { access: 'AK' })
     await settle()
 
     let settled = false
@@ -252,19 +253,15 @@ describe('a stopped turn releases the login listener', () => {
     // goes with it, so nothing will ever post the cancel route — the socket
     // would stay bound for the life of the process, and every later `auth`
     // would find the port still held. The tool's release has to free it.
-    stubContract()
+    const { projected } = stubContract()
     const open = mount()
 
     const pending = open('session-1')
-    const started = await (await post('/api/aishell/credentials/login/start')).json() as {
-      probeUrl: string
-    }
-    const target = new URL(started.probeUrl)
+    await post('/api/aishell/credentials/login/start')
 
     // Reachable while the login is live — the control, without which the
     // assertion below would pass for a port that was never open.
-    await expect(realFetch(`http://${target.host}${target.pathname}?n=${target.searchParams.get('n')}`))
-      .resolves.toBeDefined()
+    await expect(realFetch(`http://${projected.address}/`)).resolves.toBeDefined()
 
     // The tool calls this when it stops waiting — a stopped turn is the case
     // that reaches it, and the tool's own spec covers that trigger. What is
@@ -272,7 +269,7 @@ describe('a stopped turn releases the login listener', () => {
     releaseForm?.()
     await expect(pending).resolves.toEqual({ kind: 'cancelled' })
 
-    await expect(realFetch(`http://${target.host}/`)).rejects.toBeDefined()
+    await expect(realFetch(`http://${projected.address}/`)).rejects.toBeDefined()
 
     vi.unstubAllGlobals()
   })
@@ -284,12 +281,10 @@ describe('a completed login records the status the chip reads', () => {
     // — not off the login outcome. A login that recorded only the outcome left
     // the chip reading "no credentials" over an authenticated account, until
     // the reconcile loop happened to tick up to thirty seconds later.
-    stubContract()
+    const { projected } = stubContract()
     mount()
-    const started = await (await post('/api/aishell/credentials/login/start')).json() as {
-      probeUrl: string
-    }
-    await deliver(started.probeUrl, { access: 'AK', secret: 'SK' })
+    await post('/api/aishell/credentials/login/start')
+    await deliver(projected.address, { access: 'AK', secret: 'SK' })
     await settle()
 
     const ops = mutateCalls.flat()
@@ -316,13 +311,11 @@ describe('a completed login records the status the chip reads', () => {
     // whole: the reconciler runs at mount and records `credentialsStored` from
     // whatever the store already holds, which is a different fact from what
     // this login produced.
-    stubContract()
+    const { projected } = stubContract()
     mount()
-    const started = await (await post('/api/aishell/credentials/login/start')).json() as {
-      probeUrl: string
-    }
+    await post('/api/aishell/credentials/login/start')
     const before = mutateCalls.length
-    await deliver(started.probeUrl, { access: 'AK' })
+    await deliver(projected.address, { access: 'AK' })
     await settle()
 
     const written = mutateCalls.slice(before).flat()
@@ -330,6 +323,50 @@ describe('a completed login records the status the chip reads', () => {
     expect(written.some(op => op.path[0] === 'accessKeyIdHint')).toBe(false)
     // The failure itself is still recorded, so the card can say what happened.
     expect(written.some(op => op.path[0] === 'loginOutcome')).toBe(true)
+
+    vi.unstubAllGlobals()
+  })
+})
+
+describe('the probe and the login are separate operations', () => {
+  it('releases the probe port without starting a login', async () => {
+    // The bug: probing bound a port and armed the login deadline, so a card
+    // read and abandoned expired on its own after ten minutes and reported a
+    // failed sign-in nobody had started. The probe must borrow a port, be
+    // answered, and give it straight back.
+    stubContract()
+    mount()
+
+    const answer = await (await post('/api/aishell/credentials/login/probe')).json() as {
+      ok: boolean
+      probeUrl: string
+    }
+    expect(answer.ok).toBe(true)
+
+    const target = new URL(answer.probeUrl)
+    // Reachable while the probe is up…
+    await expect(realFetch(answer.probeUrl, { method: 'GET' })).resolves.toBeDefined()
+
+    // …and gone once it has been answered, without any login having begun.
+    await expect(realFetch(`http://${target.host}/`, { method: 'GET' })).rejects.toBeDefined()
+
+    // Nothing was recorded about a login, because none started.
+    const ops = mutateCalls.flat()
+    expect(ops.some(op => op.path[0] === 'loginOutcome')).toBe(false)
+
+    vi.unstubAllGlobals()
+  })
+
+  it('does not report a login as in progress after only a probe', async () => {
+    // A probe must not occupy the one-login-at-a-time slot, or a person who
+    // opened the card and then clicked would be refused by their own probe.
+    stubContract()
+    mount()
+
+    await post('/api/aishell/credentials/login/probe')
+    const started = await post('/api/aishell/credentials/login/start')
+
+    expect(started.status).toBe(200)
 
     vi.unstubAllGlobals()
   })

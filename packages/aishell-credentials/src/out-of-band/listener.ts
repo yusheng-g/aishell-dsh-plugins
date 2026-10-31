@@ -111,6 +111,117 @@ export interface BoundListener {
   readonly close: () => void
 }
 
+/**
+ * Borrow a loopback port, answer one probe, and give it back.
+ *
+ * ## What this is for
+ *
+ * The cloud posts a credential to `127.0.0.1` **as the browser's machine
+ * resolves it**, so a browser login works only when that browser can reach a
+ * listener on this host. Neither side can tell by looking — an SSH-forwarded
+ * session makes a distant browser look local to the host and a distant host
+ * look local to the page — so the page fetches a URL and the fetch is the
+ * answer. A fetch that resolves means the page reached a socket here.
+ *
+ * ## How it ends
+ *
+ * Two ways, whichever comes first:
+ *
+ *   - **Someone reaches it.** The response is written, and the socket closes
+ *     immediately after — the question has been answered, so the port has no
+ *     further use.
+ *   - **{@link PROBE_WINDOW_MS} passes.** Nobody came, which is itself an
+ *     answer (this browser cannot reach loopback), and the socket closes.
+ *
+ * Either way the port is held for seconds at most. A probe borrowed to ask one
+ * question must not outlive the asking — a card left open would otherwise keep
+ * a socket for the life of the page, which is what the earlier design did.
+ *
+ * ## Why the nonce
+ *
+ * The probe answers whatever origin asks, because the page's own origin is by
+ * definition not one of the cloud's. That is only safe with a secret: without
+ * one, any page that swept local ports would get an answer, making this a
+ * fingerprinting beacon for the plugin's presence. A caller without the nonce
+ * is answered exactly as an empty port would be.
+ *
+ * ## What the caller gets, and what it does not
+ *
+ * A URL and nothing else. The caller cannot observe the port closing — it
+ * closes on its own, either on being reached or when the window runs out — and
+ * a promise for that would be a handle no caller has a use for. Awaiting it
+ * would also mean a route waiting up to the whole window before answering,
+ * which is precisely what the page cannot afford.
+ *
+ * @param path - the path the probe is served on.
+ * @returns the URL to hand the page.
+ */
+export async function probeLoopback(path: string): Promise<{ readonly probeUrl: string }> {
+  const bound = await bindLoopback()
+  const nonce = randomProbeNonce()
+  const reachable = Promise.withResolvers<boolean>()
+
+  bound.serve(
+    // A plan that matches nothing: this listener exists only for the probe, so
+    // a callback arriving here is a stray and is refused by the path check.
+    { address: bound.address, path: '\u0000', method: 'POST', correlation: 'none' },
+    {
+      path,
+      nonce,
+      onAnswered: () => {
+        reachable.resolve(true)
+        bound.close()
+      },
+    },
+  )
+
+  // The window is the fallback for a page that never fetches — a browser with
+  // no route to loopback fails at the fetch, but a page that was closed before
+  // it tried leaves nobody to do so.
+  const timer = setTimeout(() => {
+    reachable.resolve(false)
+    bound.close()
+  }, PROBE_WINDOW_MS)
+  unrefIfPossible(timer)
+  void reachable.promise.then(() => { clearTimeout(timer) })
+
+  return { probeUrl: `http://${bound.address}${path}?n=${nonce}` }
+}
+
+/**
+ * Detach a timer from the event loop, when the runtime has that notion.
+ *
+ * Node's timer objects carry `unref`; a browser's are numbers. This package's
+ * tsconfig compiles against the DOM signature (the browser half is most of
+ * it), so the method is reached through a narrow cast rather than declared.
+ *
+ * Exported because the login's deadline needs the same treatment, and two
+ * copies of a three-line cast is how they drift.
+ *
+ * @param timer - the timer handle, of whichever shape this runtime uses.
+ */
+export function unrefIfPossible(timer: ReturnType<typeof setTimeout> | undefined): void {
+  const candidate = timer as { unref?: () => void } | undefined
+  if (typeof candidate?.unref === 'function') candidate.unref()
+}
+
+/**
+ * How long a probe port is held.
+ *
+ * Generous for a request that takes under a millisecond when it works, because
+ * the cost of the wait is a bound port and the cost of being too quick is
+ * calling a working route unsupported. A page that is slow to get going —
+ * a large bundle still parsing — still gets its answer.
+ */
+export const PROBE_WINDOW_MS = 30_000
+
+/** A value that cannot be guessed from the port alone. */
+function randomProbeNonce(): string {
+  const bytes = new Uint8Array(16)
+  globalThis.crypto.getRandomValues(bytes)
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
 /** How the probe asks for a pass. */
 export interface ProbeConfig {
   /**
@@ -133,6 +244,13 @@ export interface ProbeConfig {
    * an answer.
    */
   readonly nonce: string
+  /**
+   * Called when the probe has been answered, so the socket can be given back.
+   *
+   * Fired after the response is written, which is what makes the answer true:
+   * the page's fetch resolved, so it reached a socket here.
+   */
+  readonly onAnswered?: () => void
 }
 
 /** A listener honouring a plan, and the one credential it will accept. */
@@ -393,6 +511,11 @@ export async function bindLoopback(): Promise<BoundListener> {
             // is what forces the preflight this handler is answering. See
             // `../client/login-flow.ts`.
             writePreflight(response, origin, 'GET, OPTIONS', PROBE_HEADER, allowPrivateNetwork, request)
+            // A preflight is a request that arrived, so it answers the question
+            // as well as the fetch would: the browser reached this socket. It
+            // ends the probe here so a page whose real request is then blocked
+            // does not hold the port for the rest of the window.
+            probe.onAnswered?.()
             return
           }
           // A caller that cannot present the nonce is answered exactly as an
@@ -411,6 +534,9 @@ export async function bindLoopback(): Promise<BoundListener> {
             ? {}
             : { 'access-control-allow-origin': origin, vary: 'Origin' })
           response.end()
+          // Answered, so the port has done its job. The callback below is what
+          // closes it; see `probeLoopback`.
+          probe.onAnswered?.()
           return
         }
 

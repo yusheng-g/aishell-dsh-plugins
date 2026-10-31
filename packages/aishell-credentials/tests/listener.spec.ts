@@ -327,7 +327,7 @@ describe('callback listener — the reachability probe', () => {
     // The probe sends a custom header on purpose: that is what forces a CORS
     // preflight, which is the step the cloud's JSON POST also always takes. If
     // this answer omits the header, the browser blocks the probe — and the
-    // entry disappears on a deployment that would have worked.
+    // entry disappears on a route that would have worked.
     const { address } = await serve()
 
     const response = await send(address, {

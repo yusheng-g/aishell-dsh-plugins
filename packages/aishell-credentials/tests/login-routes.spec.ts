@@ -1,12 +1,12 @@
 /**
  * The host routes the browser half drives a login through.
  *
- * The route is where a deployment's inability to do browser login becomes a
- * clean "no" instead of a broken form: an unreachable service, an unknown
- * provider, and a delivery mode this plugin cannot complete are all answered
- * as failures, which is what makes the browser half leave the entry out
- * entirely. So the cases below are mostly about which status each produces —
- * the caller's behaviour depends on that and on nothing else.
+ * The route is where a failure to do browser login becomes a clean "no"
+ * instead of a broken form: an unreachable service, an unknown provider, and a
+ * delivery mode this plugin cannot complete are all answered as failures, which
+ * is what makes the browser half leave the entry out entirely. So the cases
+ * below are mostly about which status each produces — the caller's behaviour
+ * depends on that and on nothing else.
  */
 
 import { describe, it, expect, vi } from 'vitest'
@@ -35,17 +35,20 @@ function post(body?: unknown): Request {
 /** Build routes over stubbed collaborators. */
 function makeRoutes(overrides: Partial<LoginRouteDeps> = {}): {
   routes: ReturnType<typeof createLoginRoutes>
-  calls: { starts: number, cancels: number }
+  calls: { starts: number, cancels: number, probes: number }
 } {
-  const calls = { starts: 0, cancels: 0 }
+  const calls = { starts: 0, cancels: 0, probes: 0 }
   const routes = createLoginRoutes({
     findProvider: () => Promise.resolve(HUAWEI),
+    probe: () => {
+      calls.probes += 1
+      return Promise.resolve({ probeUrl: `http://127.0.0.1:39821${LOGIN_PROBE_PATH}?n=abc` })
+    },
     begin: () => {
       calls.starts += 1
       return Promise.resolve({
         ok: true,
         loginUrl: 'https://example.invalid/login',
-        probeUrl: `http://127.0.0.1:39821${LOGIN_PROBE_PATH}?n=abc`,
         providerName: HUAWEI.display_name,
         expiresInSeconds: 600,
       })
@@ -97,7 +100,7 @@ describe('login routes — starting', () => {
   })
 
   it('answers 503 when the service is unreachable', async () => {
-    // This is the "feature unavailable on this deployment" answer. The browser
+    // This is the "feature unavailable from here" answer. The browser
     // half reads any failure as "do not offer the entry".
     const { routes, calls } = makeRoutes({
       findProvider: () => Promise.reject(new Error('ENOTFOUND')),

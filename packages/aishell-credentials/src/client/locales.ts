@@ -26,44 +26,44 @@ export const zh = {
   'section.credentials.hint.suffix': '获取临时凭据，避免使用永久凭据。',
   'section.credentials.saving': '保存中…',
 
-  // Credential form — shown when a tool call asks for credentials and none
-  // are stored, and when a chip opens it directly (the form is the only
-  // credential surface). Same fields either way; only the title differs,
-  // because the context does (a tool call is blocked on one, not the other).
-  'form.title.manual': '配置华为云凭据',
-  'form.prefilledFromEnv': '检测到环境变量，已填入表单',
+  // The credential card. Two states — signed out shows both ways to obtain a
+  // credential, signed in shows the account and the way out. See
+  // `./CredentialRequestForm.tsx` for why it is one card and not four pages.
+  'form.title': '华为云 IAM 认证',
+  'form.or': '或者',
+  'form.signedIn': '已登录',
+  'form.logout': '退出',
+
+  // Signed out — the browser route. Its button carries the route's whole
+  // status, so these labels are what the person reads instead of a separate
+  // waiting page.
+  'form.browser.section': '选项一：浏览器登录',
+  'form.browser.action': '登录',
+  'form.browser.checking': '环境检测中…',
+  'form.browser.unsupported': '当前环境不支持该方式。',
+  'form.browser.unsupportedLabel': '不支持',
+  'form.browser.cancelLabel': '取消登录',
+  // `{time}` is `m:ss`; see `formatCountdown` for why it is not spelled out.
+  'form.browser.running': '登录中（{time}）',
+  'form.browser.notOpened': '若浏览器未自动打开，请',
+  'form.browser.copyLink': '手动复制链接到浏览器打开',
+  'form.browser.blocked': '浏览器拦截了新标签页，请允许弹出窗口后重试。',
+  'form.browser.copyFailed': '无法复制链接，请手动从浏览器地址栏重试。',
+  'form.browser.failed': '浏览器登录未完成。',
+  'form.browser.startFailed': '无法启动浏览器登录，请改用 AK/SK 或稍后重试。',
+  'form.browser.expired': '登录超时，请重试。',
+
+  // Signed out — the AK/SK route.
+  'form.manual.section': '选项二：配置 AK/SK',
+  'form.prefilledFromEnv': '已填入检测到的环境变量',
   'form.submit': '提交',
   'form.dismiss': '取消',
   'form.failed': '保存凭据失败',
-  // Clear button + its failure copy — the button only shows when credentials
-  // exist, so the strings never render in an empty state.
-  'form.clear': '清除',
   'form.clearing': '清除中…',
   'form.clear.failed': '清除凭据失败',
   // Transport failures surfaced by the save/clear routes. Displayed verbatim
-  // in the form's error row, so they are user copy like everything else here.
+  // in the card's error row, so they are user copy like everything else here.
   'error.unreachable': '无法连接宿主凭据服务：',
-
-  // Browser login — the optional second entry, shown only when this machine
-  // can receive the callback.
-  'form.intro': '需要进行华为云 IAM 认证',
-  // Shown for the moment before the reachability probe answers. Short, because
-  // on a deployment that supports browser login it is barely visible.
-  'form.checking': '正在检查登录方式…',
-  'form.browser.action': '浏览器登录',
-  'form.browser.aksk': '我有AK/SK',
-  // The exit from the card itself. Named for what it does to the *agent* —
-  // the card is a takeover, so declining it is the only way to get the
-  // composer back, and the model needs to know the person said no.
-  'form.browser.decline': '暂不认证',
-  // The waiting panel. `{seconds}` and `{minutes}` are filled by the form;
-  // the countdown is shown in whichever unit reads better at that moment.
-  'form.browser.waiting': '正在等待浏览器完成登录…',
-  'form.browser.countdown': '剩余 {time}',
-  'form.browser.reopen': '重新打开',
-  'form.back': '返回',
-  'form.browser.blocked': '浏览器拦截了新标签页，请允许弹出窗口后重试。',
-  'form.browser.failed': '浏览器登录未完成：',
 
   // Field labels: the credential terms stay in English (AK/SK/Token are the
   // vocabulary users see in the Huawei Cloud console); only the parenthetical
@@ -99,29 +99,37 @@ export const en = {
   'section.credentials.hint.suffix': 'and avoid permanent ones.',
   'section.credentials.saving': 'Saving…',
 
-  // Credential form — see the Chinese dictionary.
-  'form.title.manual': 'Configure Huawei Cloud credentials',
-  'form.prefilledFromEnv': 'Detected environment variables — filled in from them',
+  // The credential card — see the Chinese dictionary.
+  'form.title': 'Huawei Cloud IAM authentication',
+  'form.or': 'or',
+  'form.signedIn': 'Signed in',
+  'form.logout': 'Logout',
+
+  // Signed out — the browser route.
+  'form.browser.section': 'Option 1: sign in with a browser',
+  'form.browser.action': 'Sign in',
+  'form.browser.checking': 'Checking this environment…',
+  'form.browser.unsupported': 'This environment does not support that method.',
+  'form.browser.unsupportedLabel': 'Unsupported',
+  'form.browser.cancelLabel': 'Cancel sign-in',
+  'form.browser.running': 'Signing in ({time})',
+  'form.browser.notOpened': 'If the browser did not open,',
+  'form.browser.copyLink': 'copy the link into your browser',
+  'form.browser.blocked': 'The browser blocked the new tab. Allow pop-ups for this page, then try again.',
+  'form.browser.copyFailed': 'Could not copy the link. Try again from the browser address bar.',
+  'form.browser.failed': 'The browser sign-in did not complete.',
+  'form.browser.startFailed': 'Could not start the browser sign-in. Use an AK/SK instead, or try again.',
+  'form.browser.expired': 'The sign-in timed out. Try again.',
+
+  // Signed out — the AK/SK route.
+  'form.manual.section': 'Option 2: configure an AK/SK',
+  'form.prefilledFromEnv': 'Filled in from detected environment variables',
   'form.submit': 'Submit',
   'form.dismiss': 'Cancel',
   'form.failed': 'Could not save credentials',
-  'form.clear': 'Clear',
   'form.clearing': 'Clearing…',
   'form.clear.failed': 'Could not clear credentials',
   'error.unreachable': 'Could not reach the host credential service: ',
-
-  // Browser login — see the Chinese dictionary.
-  'form.intro': 'Huawei Cloud IAM authentication is required',
-  'form.checking': 'Checking sign-in options…',
-  'form.browser.action': 'Sign in with a browser',
-  'form.browser.aksk': 'I have one',
-  'form.browser.decline': 'Not now',
-  'form.browser.waiting': 'Waiting for the browser sign-in to finish…',
-  'form.browser.countdown': '{time} left',
-  'form.browser.reopen': 'Reopen',
-  'form.back': 'Back',
-  'form.browser.blocked': 'The browser blocked the new tab. Allow pop-ups for this page, then try again.',
-  'form.browser.failed': 'The browser sign-in did not complete: ',
 
   // Field labels.
   'section.field.accessKey': 'Access Key',

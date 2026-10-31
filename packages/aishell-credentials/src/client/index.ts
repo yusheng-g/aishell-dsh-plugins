@@ -37,8 +37,7 @@ import { AishellHeroChip, type AishellHeroChipInjected } from './AishellHeroChip
 import { CredentialRequestForm, type CredentialRequestFormInjected } from './CredentialRequestForm.tsx'
 import { isCredentialForm } from './CredentialFormInteraction.ts'
 import { decodeRequest } from '../form-request.ts'
-import { startBrowserLogin as startLogin } from './login-flow.ts'
-import { installSpinnerStyles } from './spinner.ts'
+import { probeBrowserRoute, startBrowserLogin as startLogin } from './login-flow.ts'
 import type { CredentialPrefill } from '../prefill.ts'
 import { createCredentialFormVisibility } from './credential-form-visibility.ts'
 import { installChipStyles } from './huawei-mark.ts'
@@ -179,10 +178,6 @@ export function apply(ctx: ClientContext): void {
   // per-component installer would contend for the same dedupe key. Owning it
   // on this fiber is also what makes a reload pick up an edited rule.
   installChipStyles(ctx)
-  // The waiting card's spinner needs `@keyframes`, which no inline style can
-  // express. Installed the same way as the chip sheet, and for the same
-  // reload-safety reasons — see `./spinner.ts`.
-  installSpinnerStyles(ctx)
 
   const form = ctx.configForms.get<AishellSettings>(AISHELL_CREDENTIALS_NS)
   // Presence + verdict the form and the chips report: the Host-written
@@ -243,14 +238,31 @@ export function apply(ctx: ClientContext): void {
    */
   let pendingRequestToken: string | undefined
 
+  /**
+   * Whether the first pass over the document has run.
+   *
+   * The document is persisted, so on a fresh page load it still holds whatever
+   * request the previous session left there. Acting on that would open the form
+   * for a question nobody is asking — the same bug the host clears the field
+   * for at startup, and this half must not open it in the window before that
+   * write lands. The first pass establishes the baseline: whatever is already
+   * in the document when this page loads is not a request addressed to it.
+   */
+  let primed = false
+
   const applyFormRequest = (): void => {
     const request = decodeRequest(form.getSnapshot().value?.credentialFormRequest)
+    if (!primed) {
+      // Adopt this token as "already seen" without acting on it, so a later
+      // request with the same token is not mistaken for a new one.
+      primed = true
+      lastRequestToken = request?.token
+      return
+    }
     if (request === undefined || request.token === lastRequestToken) return
     lastRequestToken = request.token
     pendingRequestToken = request.token
     visibility.open(request.sessionId)
-    // A submit answers by re-reading the store, so the token is dropped once
-    // the form closes.
   }
 
   ctx.effect(() => form.subscribe(applyFormRequest), 'aishell-credentials: form requests')
@@ -348,9 +360,13 @@ export function apply(ctx: ClientContext): void {
       hooks: { credentials: status, loginOutcome },
       save: (ak, sk, token) => saveCredential(t, ak, sk, token, pendingRequestToken),
       readPrefill: () => readPrefill(),
-      // Probed on every open rather than remembered: whether the callback can
-      // arrive depends on the network between this browser and the host, which
-      // changes without notice. See `./login-flow.ts`.
+      // Probed on every open rather than remembered in the component: the
+      // answer is a fact about how this page is reached, so `login-flow.ts`
+      // keeps it at module level, where a remount cannot lose it. It is not
+      // asked again per card — see `./login-flow.ts`.
+      probeBrowserRoute: (signal) => probeBrowserRoute(signal),
+      // Called on click. Fetches a URL projected for the port it binds at that
+      // moment, which is why the two are separate.
       startBrowserLogin: () => startLogin(),
       clear: () => clearBothStores(t),
       close: () => { visibility.close() },

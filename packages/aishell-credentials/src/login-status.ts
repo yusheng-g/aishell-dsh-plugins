@@ -27,9 +27,9 @@ export const LOGIN_OUTCOME_FIELD = 'loginOutcome'
  *
  * Any non-safelisted header would do it; this one names why. Declared here
  * because both halves need the same string and neither owns it: the browser
- * half sends it, the host's listener must allow it in its preflight answer,
- * and a mismatch between the two is a probe that fails on a deployment that
- * would actually work — the entry hidden for no reason.
+ * half sends it on the loopback fetch, the host's listener must allow it in
+ * its preflight answer, and a mismatch between the two is a probe that fails
+ * on a route that would actually work — the entry hidden for no reason.
  */
 export const PROBE_HEADER = 'x-aishell-probe'
 

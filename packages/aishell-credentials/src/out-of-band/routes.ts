@@ -8,11 +8,17 @@
  * host reaches, and verification needs the signer. So the host owns the flow
  * and the browser half asks for each step.
  *
- * ## The two routes, and why there is no third
+ * ## The three routes, and why there is no fourth
  *
+ *   POST .../login/probe   -> borrow a port, answer with where to fetch it
  *   POST .../login/start   -> bind, fetch the plan, start serving; answer with
- *                             where to send the browser and where to probe
- *   POST .../login/cancel   -> the person dismissed the form
+ *                             where to send the browser
+ *   POST .../login/cancel  -> the person dismissed the form
+ *
+ * The probe is separate from the start because they answer different questions
+ * at different times: *can this browser reach this host at all* (asked when the
+ * card opens, and holding a port for seconds) versus *begin a login* (asked on
+ * a click, and holding a port for as long as the person takes).
  *
  * There is deliberately no `finish`. The outcome arrives on its own schedule —
  * whenever the person finishes signing in, up to ten minutes later — so
@@ -26,58 +32,70 @@
  *
  * It returns once a listener is bound and a plan is honoured. It says nothing
  * about whether the browser can *reach* that listener — only a request from
- * the browser answers that, which is what `probeUrl` is for. The page fetches
- * it and decides; the host is not told the result, because the page's decision
- * is the only thing that uses it.
+ * the browser answers that, which is what the probe route is for. The page
+ * fetches the URL the probe hands it and decides; the host is not told the
+ * result, because the page's decision is the only thing that uses it.
  *
  * @module @huaweidevtools/aishell-dsh-client-credentials/out-of-band/routes
  */
 
 import type { ProviderInfo } from './contract.ts'
 
+/** Path the browser half posts to, to ask whether the browser route works here. */
+export const LOGIN_PROBE_ROUTE = '/api/aishell/credentials/login/probe'
 /** Path the browser half posts to, to begin a login. */
 export const LOGIN_START_PATH = '/api/aishell/credentials/login/start'
 /** Path the browser half posts to, to abandon a login. */
 export const LOGIN_CANCEL_PATH = '/api/aishell/credentials/login/cancel'
 
 /**
- * Path the probe is served on, on the callback listener.
+ * Path the probe is served on.
  *
- * On the listener rather than the host's `/api` route deliberately: the
- * question is whether the browser can reach *that* socket, so the probe has to
- * be answered there. Under a name no provider will use as a callback path —
- * the shipped provider posts to the root, so anything else is free.
+ * On the borrowed listener rather than the host's `/api` route: the question is
+ * whether the browser can reach *that* socket, so the probe has to be answered
+ * there. Under a name no provider will use as a callback path — the shipped
+ * provider posts to the root, so anything else is free.
  */
 export const LOGIN_PROBE_PATH = '/__aishell_probe'
 
-/** What the browser half is told when a login starts. */
+/**
+ * What the browser half is told when a login starts.
+ *
+ * No probe URL here. Whether a browser can reach a loopback listener depends
+ * on how the page is reached, not on any login, and is asked once when the card
+ * opens. See {@link ProbeAnswer}.
+ */
 export interface LoginStartResult {
   readonly ok: true
-  /** URL to open in the browser. */
+  /** URL to open in the browser, projected for the port this login bound. */
   readonly loginUrl: string
-  /**
-   * URL the page fetches to test whether it can reach the callback listener.
-   *
-   * Fetching it is the whole test. A page that cannot reach it will not be
-   * able to receive the cloud's callback either, which is the case this
-   * reports early instead of after a ten-minute cloud login.
-   *
-   * What it does *not* test: the cloud's own post. That comes from a different
-   * origin and so exercises CORS and Private Network Access differently. This
-   * answers only the precondition — is the port reachable from where the
-   * browser is — which is the part that varies by deployment.
-   */
-  readonly probeUrl: string
   /** Provider being signed in with, for the copy the form shows. */
   readonly providerName: string
   /**
    * Seconds until the login stops being completable.
    *
-   * The waiting card counts down to this so the person can see how long they
-   * have, instead of watching an open-ended spinner that will eventually just
-   * stop.
+   * The card counts down to this so the person can see how long they have,
+   * instead of watching a wait that will eventually just stop.
    */
   readonly expiresInSeconds: number
+}
+
+/**
+ * What the browser half is told when it asks whether the route works.
+ *
+ * Only a URL. The browser fetches it and learns the answer itself: a fetch that
+ * resolves means a page on this machine reached a loopback listener, and one
+ * that rejects means it did not. Routing that answer back through the host
+ * would be a second round trip to learn something the caller already knows.
+ *
+ * The listener behind the URL closes as soon as it has been reached, or after
+ * {@link PROBE_WINDOW_MS} if it never is — a port borrowed to ask one question
+ * must not outlive the asking.
+ */
+export interface ProbeAnswer {
+  readonly ok: true
+  /** URL to fetch, on the listener bound for this probe. */
+  readonly probeUrl: string
 }
 
 /** Host-side operations the routes delegate to, injected so they are testable. */
@@ -90,14 +108,22 @@ export interface LoginRouteDeps {
    */
   readonly findProvider: (providerId: string) => Promise<ProviderInfo | undefined>
   /**
-   * Bind a listener, fetch the plan, and start serving.
+   * Borrow a loopback port and hand back a URL to fetch.
    *
-   * Resolves once both URLs are known. The credential is not awaited here —
-   * it arrives whenever the person finishes, and is delivered through the
+   * The caller's browser fetches it and learns the answer itself; the port is
+   * released once it has been reached, or after a short window. Needs no
+   * provider: whether a socket here is reachable is a fact about the
+   * access route, not about any cloud.
+   */
+  readonly probe: () => Promise<{ probeUrl: string }>
+  /**
+   * Bind a listener and fetch a login URL projected for it.
+   *
+   * Resolves once the URL is known. The credential is not awaited here — it
+   * arrives whenever the person finishes, and is delivered through the
    * settings document rather than as this call's result.
    *
    * @param provider - the provider to sign in with.
-   * @returns where to send the browser, and where to probe.
    */
   readonly begin: (provider: ProviderInfo) => Promise<LoginStartResult>
   /** Abandon any login in progress and release its port. */
@@ -125,12 +151,28 @@ async function readBody(request: Request): Promise<Record<string, unknown>> {
 
 /** The login routes, bound to their collaborators. */
 export function createLoginRoutes(deps: LoginRouteDeps): {
+  probe: () => Promise<Response>
   start: (request: Request) => Promise<Response>
   cancel: () => Promise<Response>
 } {
-  const { findProvider, begin, cancel, inProgress } = deps
+  const { findProvider, probe, begin, cancel, inProgress } = deps
 
   return {
+    probe: async (): Promise<Response> => {
+      // No in-progress guard: this borrows its own port for a few seconds and
+      // releases it, so it neither disturbs a login nor is disturbed by one.
+      try {
+        return json({ ok: true, ...await probe() } satisfies ProbeAnswer)
+      } catch (error) {
+        // No loopback socket at all — sandboxed, or every port taken. The page
+        // reads this as "the route does not work here".
+        return json({
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        }, 503)
+      }
+    },
+
     start: async (request: Request): Promise<Response> => {
       // One login at a time. The shipped provider's callback carries no
       // correlation string, so two concurrent logins could not be told apart
@@ -147,9 +189,11 @@ export function createLoginRoutes(deps: LoginRouteDeps): {
       try {
         provider = await findProvider(providerId)
       } catch (error) {
-        // The service is unreachable or answered unusably. This is the
-        // "feature unavailable on this deployment" case, which the browser
-        // half responds to by not offering the entry at all.
+        // The login service is unreachable or answered unusably. The card
+        // shows the browser route as unsupported for this, the same as when the
+        // browser cannot reach loopback — the person's next move is the same
+        // either way, but the cause is not the access route and saying so here
+        // keeps the two apart for whoever reads this next.
         return json({
           ok: false,
           error: error instanceof Error ? error.message : String(error),

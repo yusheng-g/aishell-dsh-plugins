@@ -1,37 +1,42 @@
 /**
- * One browser login, start to finish.
+ * The browser-login flow, as two separate operations.
  *
- * ## What this module does
+ * ## Why two, and not one
  *
- * The whole out-of-band flow, in the order the constraints force:
+ * The card has to answer "can the browser reach a listener here?" before
+ * offering the button, and answering it requires binding a loopback socket —
+ * the question is whether the browser can reach a listener here, and nothing
+ * weaker answers it. That lives in `./listener.ts` as `probeLoopback`.
  *
- *   1. Bind the loopback port. **First**, because the port is not a secret — a
- *      local process could take it — and because the redirect URI cannot be
- *      formed without the port the OS just assigned.
- *   2. Ask the login service where the browser should go, and what callback to
- *      expect. That answer is the only thing that knows the provider's quirks.
- *   3. Check the plan's address against what actually bound. A plan naming a
- *      different port would leave the person signing in while nothing here
- *      could ever receive the result, and the symptom would be a bare timeout.
- *   4. Start serving the plan, and answer the reachability probe so a
- *      deployment where the callback cannot arrive says so immediately instead
- *      of after the person has been through a cloud login.
- *   5. Hand the browser URL back so the caller can open it.
- *   6. Wait for the payload, then map it through the provider's
- *      `credential_schema`.
- *   7. **Verify before returning.** The payload's origin cannot be
- *      authenticated — a local process can post to the port and forge the
- *      `Origin` header — so the only defense is asking the cloud whether the
- *      credential works. See the module note in `./listener.ts`.
+ * A login is a different thing: fetch a URL for a specific port, send the
+ * person there, wait for the cloud to post a credential back. That is
+ * {@link startBrowserLogin}, and it binds **its own** port.
+ *
+ * These were one function, and it was wrong in two ways that only show up when
+ * a person takes their time:
+ *
+ *   - **The port was held from the moment the card opened.** The probe binds a
+ *     socket to answer its question and now releases it immediately; keeping it
+ *     until someone clicked meant anyone who read the card and walked away held
+ *     a port for as long as the page lived.
+ *   - **The login window started before the person did.** The `login_url` names
+ *     the port it was projected for and the service states how long it stays
+ *     valid. Both were fixed at probe time, so a card left open for a while
+ *     offered a URL that had already expired — and a countdown ran down on a
+ *     sign-in nobody had begun.
+ *
+ * So each operation binds what it needs and releases it when its own job ends.
+ * The probe's port is closed as soon as the browser has answered; the login's
+ * port lives exactly as long as the login does, and the URL is fetched at the
+ * moment it is about to be opened.
  *
  * ## Why verification is not optional
  *
- * `credential` is the contract of this module: it resolves with a credential
- * that has already been proven against the cloud, or it rejects. A caller
- * cannot get an unverified credential out of it, because the one failure mode
- * that matters — a forged credential sailing into the store — is the one this
- * exists to prevent, and a boolean flag is something a caller can forget to
- * check.
+ * `credential` resolves with a credential already proven against the cloud, or
+ * it rejects. A caller cannot get an unverified credential out of it, because
+ * the one failure mode that matters — a forged credential reaching the store —
+ * is the one this exists to prevent, and a boolean flag is something a caller
+ * can forget to check.
  *
  * ## What verification does not catch
  *
@@ -53,16 +58,16 @@ import {
   type MappedCredential,
   type ProviderInfo,
 } from './contract.ts'
-import { bindLoopback, type CallbackListener } from './listener.ts'
+import { bindLoopback, unrefIfPossible, type CallbackListener } from './listener.ts'
 
 /**
  * A credential that has been proven against the cloud, and whose account is
  * therefore known.
  *
- * The two travel together because they are established by the same call:
- * verification both proves the credential and names the account it belongs to,
- * so separating them would leave the caller to look the name up again — which
- * is the bug this pairing avoids.
+ * The two travel together because the same call establishes both: verification
+ * proves the credential and names the account it belongs to. Separating them
+ * would leave the caller to look the name up again, reading the store before
+ * the reconcile loop has caught up with the write.
  */
 export interface VerifiedCredential {
   readonly credential: MappedCredential
@@ -70,46 +75,54 @@ export interface VerifiedCredential {
   readonly accountName: string
 }
 
-/**
- * A run of the browser-login flow.
- *
- * The two promises are separate rather than one: `loginUrl` resolves as soon
- * as there is somewhere to send the browser, and `credential` resolves much
- * later, when the person has finished. A single promise would make the caller
- * wait for a URL it needs in order to start the wait.
- */
+/** A login in flight. */
 export interface BrowserLogin {
   /** The address the callback listener bound to, `host:port`. */
   readonly address: string
-  /**
-   * URL to fetch from the page to test whether it can reach the listener.
-   *
-   * Known as soon as the login starts — the port and nonce are both fixed by
-   * then — so it is a plain value rather than a promise.
-   */
-  readonly probeUrl: string
   /** Where to send the browser. */
   readonly loginUrl: string
-  /**
-   * How long the login stays valid, in seconds — the service's own figure.
-   *
-   * Sent to the browser half so the waiting card can count down to the moment
-   * the callback stops being possible, rather than showing an open-ended
-   * spinner.
-   */
-  readonly expiresInSeconds: number
-  /** The verified credential, or a rejection explaining why there is none. */
+  /** The credential, once the person has finished and the cloud accepted it. */
   readonly credential: Promise<VerifiedCredential>
+  /** How long the login stays valid, in seconds — the service's own figure. */
+  readonly expiresInSeconds: number
   /** Abandon the login: close the listener and reject anything pending. */
   readonly cancel: () => void
 }
 
+/** Transport and provider facts both operations need. */
+export interface LoginContext {
+  /** The provider, as the service describes it — including its `credential_schema`. */
+  readonly provider: ProviderInfo
+  /** Transport overrides for the contract calls. */
+  readonly contract?: ContractDeps | undefined
+}
+
+/** Options for {@link startBrowserLogin}. */
+export interface StartLoginOptions extends LoginContext {
+  /**
+   * Proves a credential works, and names the account it belongs to.
+   *
+   * Called before anything is returned, and a rejection ends the login — a
+   * throw is the only way to say no, so there is no boolean a caller could
+   * forget to check. The resolved name is what a successful login reports.
+   */
+  readonly verify: (credential: MappedCredential) => Promise<unknown>
+}
+
+/**
+ * How long to wait when the service does not say.
+ *
+ * The service's own contract states ten minutes; this matches it rather than
+ * inventing a different number, so a response omitting the field behaves the
+ * same as one carrying the documented value.
+ */
+const DEFAULT_EXPIRES_SECONDS = 600
+
 /**
  * Find the provider to sign in with, and the schema its credentials use.
  *
- * Separate from {@link startBrowserLogin} because it needs no socket: the
- * browser half can ask "is this even available, and what am I signing in to?"
- * before anything binds.
+ * Needs no socket, so the card can ask "is this even on offer, and what am I
+ * signing in to?" before anything binds.
  *
  * @param providerId - the provider to look for.
  * @param deps - transport overrides.
@@ -124,90 +137,31 @@ export async function findProvider(
   return providers.find(provider => provider.id === providerId)
 }
 
-/** Options for {@link startBrowserLogin}. */
-export interface StartLoginOptions {
-  /** The provider, as the service describes it — including its `credential_schema`. */
-  readonly provider: ProviderInfo
-  /**
-   * Proves a credential works, and names the account it belongs to.
-   *
-   * Called before anything is returned, and a rejection ends the login — a
-   * throw is the only way to say no, so there is no boolean a caller could
-   * forget to check. The resolved name is what a successful login reports.
-   */
-  readonly verify: (credential: MappedCredential) => Promise<unknown>
-  /**
-   * Path the reachability probe is answered on.
-   *
-   * Supplied by the caller because the browser half must be told the same
-   * value, and it is the browser half that sends the probe.
-   */
-  readonly probePath: string
-  /** Transport overrides for the contract calls. */
-  readonly contract?: ContractDeps | undefined
-}
-
-/** A value that cannot be guessed from the port alone. */
-function randomNonce(): string {
-  const bytes = new Uint8Array(16)
-  globalThis.crypto.getRandomValues(bytes)
-  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
-}
-
-/**
- * How long to wait when the service does not say.
- *
- * The service's own contract states ten minutes; this matches it rather than
- * inventing a different number, so a response omitting the field behaves the
- * same as one carrying the documented value.
- */
-const DEFAULT_EXPIRES_SECONDS = 600
-
-/**
- * Detach a timer from the event loop, when the runtime has that notion.
- *
- * Node's timer objects carry `unref`; a browser's are numbers. This package's
- * tsconfig compiles against the DOM signature (the browser half is most of
- * it), so the method is reached through a narrow cast rather than declared.
- *
- * @param timer - the timer handle, of whichever shape this runtime uses.
- */
-function unrefIfPossible(timer: ReturnType<typeof setTimeout> | undefined): void {
-  const candidate = timer as { unref?: () => void } | undefined
-  if (typeof candidate?.unref === 'function') candidate.unref()
-}
-
 /**
  * Begin a browser login.
  *
- * Everything it returns is settled by the time it returns except `credential`,
- * which resolves when the person finishes signing in. The bind, the plan fetch
- * and the plan check all happen first, so a caller that gets a login back
- * knows there is a listener and somewhere to send the browser — a failure in
- * any of those throws instead.
+ * Binds its own listener and fetches a login URL projected for it, so both are
+ * as fresh as the moment the person clicked — see the module note for why that
+ * matters. Everything except `credential` is settled by the time this returns;
+ * a failure to bind, reach the service, or match the plan throws instead.
  *
- * @param options - provider, verifier, and the probe path.
+ * @param options - the provider and the verifier.
  * @returns the running login.
  * @throws {AuthContractError} when the port cannot be bound, the service
  *   cannot be reached, or the plan names an address this machine is not on.
  */
 export async function startBrowserLogin(options: StartLoginOptions): Promise<BrowserLogin> {
-  const { provider, verify, probePath, contract } = options
+  const { provider, verify, contract } = options
 
-  // 1. Bind first. Everything downstream needs the port, and the window in
-  //    which another process could take it is shortest this way.
   const bound = await bindLoopback()
   let cancelled = false
 
   try {
-    // 2. Ask the service where to go. The redirect URI carries the port the OS
-    //    just assigned; the path is ours, and a provider that ignores it says
-    //    so in the plan it returns.
     const target = await requestLogin(provider.id, `http://${bound.address}/`, contract)
 
-    // 3. The plan must name the address that bound. The service's own reference
-    //    client makes this check for the same reason: a mismatch would
-    //    otherwise surface as a timeout with the cause invisible.
+    // The plan must name the address that bound. The service's own reference
+    // client makes this check for the same reason: a mismatch would otherwise
+    // surface as a timeout with the cause invisible.
     if (target.callback.address !== '' && target.callback.address !== bound.address) {
       throw new AuthContractError(
         `The login service expects the callback at ${target.callback.address}, but this `
@@ -216,16 +170,7 @@ export async function startBrowserLogin(options: StartLoginOptions): Promise<Bro
       )
     }
 
-    // 4. Start serving. The probe nonce is minted here rather than by the
-    //    caller so the two halves of the probe — what the listener expects and
-    //    what the page fetches — cannot drift apart.
-    const nonce = randomNonce()
-    const listener: CallbackListener = bound.serve(target.callback, { path: probePath, nonce })
-    const probeUrl = `http://${bound.address}${probePath}?n=${nonce}`
-
-    // Resolved once, here, so the deadline the browser counts down to and the
-    // one the listener enforces are the same number rather than two readings
-    // of the same field.
+    const listener: CallbackListener = bound.serve(target.callback)
     const expiresInSeconds = target.expires_in > 0 ? target.expires_in : DEFAULT_EXPIRES_SECONDS
 
     let settleCredential: (value: VerifiedCredential) => void
@@ -234,26 +179,21 @@ export async function startBrowserLogin(options: StartLoginOptions): Promise<Bro
     settleCredential = completion.resolve
     failCredential = completion.reject
     const credential = completion.promise
-    // The caller may only await the login URL, or abandon the flow; a
-    // rejection with no awaiter must not become an unhandled rejection.
+    // The caller may only await the URL, or abandon the flow; a rejection with
+    // no awaiter must not become an unhandled rejection.
     credential.catch(() => {})
 
     void (async (): Promise<void> => {
-      // The service states how long the login stays valid; past that the
-      // callback will not come. Without a bound, someone who walks away leaves
-      // the port held and the form waiting for an answer that cannot arrive —
-      // and every later attempt would be refused as "already in progress".
-      // A zero or missing value falls back to the service's own contract
-      // figure rather than to no bound at all.
-      const expirySeconds = expiresInSeconds
+      // The window the service states starts now, because now is when the
+      // person is being sent to the cloud. Past it the callback will not come,
+      // so the listener would wait for something that cannot happen.
       let expiry: ReturnType<typeof setTimeout> | undefined
       const expired = new Promise<'expired'>((resolve) => {
-        expiry = setTimeout(() => { resolve('expired') }, expirySeconds * 1000)
-        // Node keeps the process alive for a pending timer, and this one can
-        // run for ten minutes; it must not hold a host open after everything
-        // else is done. A browser timer is a number and has no `unref`, which
-        // is why the method is probed rather than assumed — this package
-        // compiles against the DOM signature.
+        expiry = setTimeout(() => { resolve('expired') }, expiresInSeconds * 1000)
+        // Node keeps the process alive for a pending timer, and this one runs
+        // for minutes; it must not hold a host open after everything else is
+        // done. A browser timer is a number and has no `unref`, which is why
+        // the method is probed rather than assumed.
         unrefIfPossible(expiry)
       })
 
@@ -268,8 +208,8 @@ export async function startBrowserLogin(options: StartLoginOptions): Promise<Bro
           // rejection below tells the person what happened.
           bound.close()
           failCredential(new AuthContractError(
-            `The browser sign-in was not completed within ${String(Math.round(expirySeconds / 60))} minutes. `
-            + 'Open the credential form again to retry.',
+            `The browser sign-in was not completed within `
+            + `${String(Math.round(expiresInSeconds / 60))} minutes. Start it again when you are ready.`,
           ))
           return
         }
@@ -283,10 +223,10 @@ export async function startBrowserLogin(options: StartLoginOptions): Promise<Bro
       }
       if (cancelled) return
 
-      // 6. Map through the provider's declared schema. A payload that does not
-      //    satisfy it is a malformed callback, not a credential: storing half a
-      //    pair is exactly what the store's single-record design exists to
-      //    prevent.
+      // Map through the provider's declared schema. A payload that does not
+      // satisfy it is a malformed callback, not a credential: storing half a
+      // pair is exactly what the store's single-record design exists to
+      // prevent.
       const mapped = mapCredential(provider.credential_schema, payload)
       if (mapped === undefined) {
         failCredential(new AuthContractError(
@@ -295,10 +235,9 @@ export async function startBrowserLogin(options: StartLoginOptions): Promise<Bro
         return
       }
 
-      // 7. Verify before handing anything back. See the module note. The call
-      //    both proves the credential and names its account, so the two are
-      //    settled together — a later lookup of the name would read the store
-      //    before the reconcile loop has caught up with this write.
+      // Verify before handing anything back. See the module note. The call both
+      // proves the credential and names its account, so the two are settled
+      // together.
       let accountName: unknown
       try {
         accountName = await verify(mapped)
@@ -315,7 +254,6 @@ export async function startBrowserLogin(options: StartLoginOptions): Promise<Bro
 
     return {
       address: bound.address,
-      probeUrl,
       loginUrl: target.login_url,
       expiresInSeconds,
       credential,
