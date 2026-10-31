@@ -100,14 +100,19 @@ interface RmsListResponse {
 /**
  * Resolve the account_id (== RMS domain_id) for the RMS path param.
  * Credentials for signing are loaded separately by signedHttp at call time.
+ *
+ * @throws when the identity cannot be had. A rejected credential is the
+ *   person's to fix, so it is named that way; a failure to *reach* IAM
+ *   propagates from `loadAccount` with its own message rather than being
+ *   restated here as a credential problem.
  */
 async function resolveDomainId(): Promise<string> {
   const account = await loadAccount();
   if (account?.account_id) return account.account_id;
-  // The identity is resolved from IAM on demand; `undefined` here means the
-  // credentials in hand could not be verified, not that a payload is stale.
+  // `undefined` means IAM rejected the credentials — a transient failure
+  // throws instead, so this message is only ever about the credential.
   throw new Error(
-    "account_id not available — the stored credentials could not be verified against IAM. "
+    "The stored credentials were rejected by IAM, so account_id is not available. "
     + "Re-authenticate, then retry.",
   );
 }

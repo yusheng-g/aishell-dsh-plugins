@@ -78,7 +78,15 @@ export async function runTerraform(cwd: string, args: string[], extraEnv: string
 
   const { binary, env } = await resolveTerraformEnv(cwd, extraEnv);
   if (env["HW_ACCESS_KEY"]) {
-    const account = await loadAccount();
+    // Best effort: this records which account a deployment belongs to for
+    // later display. `loadAccount` throws when IAM cannot be reached, and a
+    // reporting call failing must not fail the terraform run that is about to
+    // happen — the run is the work, the backfill is bookkeeping.
+    //
+    // A rejected credential also passes through here without comment: the run
+    // itself will fail with IAM's own reason, which is more useful than this
+    // call site's.
+    const account = await loadAccount().catch(() => undefined);
     if (account) {
       await backfillAccount(cwd, { name: account.account_name, account_id: account.account_id }).catch(() => {});
     }

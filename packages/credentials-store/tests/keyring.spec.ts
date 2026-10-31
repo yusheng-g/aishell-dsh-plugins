@@ -28,7 +28,7 @@ class MockEntry {
   }
 }
 
-const { createCredentialsStore, KeyringBackend, FailoverStore, FingerprintBackend, MemoryBackend, __setKeyringModule } = await import('../src/index.ts')
+const { createCredentialsStore, KeyringBackend, FailoverStore, FingerprintBackend, MemoryBackend, __setKeyringModule, __resetSharedMemoryBackend, sharedMemoryBackend } = await import('../src/index.ts')
 
 /**
  * The backend class as a type. The destructured `KeyringBackend` above is a
@@ -468,5 +468,50 @@ describe('FingerprintBackend — encrypted file round-trip', () => {
   it('rejects an empty value', () => {
     const fp = new FingerprintBackend({ credentialsDir: join(tmpHome, 'creds') })
     expect(() => fp.set('X', '')).toThrow('non-empty')
+  })
+})
+
+describe('the memory fallback is shared between callers', () => {
+  it('hands every caller the same store', () => {
+    // The reason this matters: four plugins each call `createCredentialsStore`,
+    // and the memory backend is the only one of the three that is not shared by
+    // construction — the keyring is a daemon and the encrypted file is a path,
+    // but two `Map`s share nothing. Without this, a machine with no keyring has
+    // one plugin storing a credential and another unable to see it, reporting
+    // "not authenticated" right after the person authenticated.
+    //
+    // Driven through `sharedMemoryBackend` rather than the factory because the
+    // factory's choice of backend depends on module-load-time state (a sealed
+    // keyring here, the machine id for the file backend) which a test cannot
+    // rearrange after import. What the factory does with this function is a
+    // one-line call, and the property under test is the function itself.
+    __resetSharedMemoryBackend()
+    try {
+      const first = sharedMemoryBackend()
+      const second = sharedMemoryBackend()
+      first.set('shared-probe', 'v')
+      expect(second.get('shared-probe')).toBe('v')
+    } finally {
+      __resetSharedMemoryBackend()
+    }
+  })
+
+  it('lets a test start from an empty store', () => {
+    // `__resetSharedMemoryBackend` is what keeps the sharing from leaking
+    // between spec files: without it, a credential written by one case would
+    // be visible to the next.
+    sharedMemoryBackend().set('leftover', 'v')
+    __resetSharedMemoryBackend()
+    expect(sharedMemoryBackend().get('leftover')).toBeUndefined()
+    __resetSharedMemoryBackend()
+  })
+
+  it('still hands out an independent store when constructed directly', () => {
+    // `new MemoryBackend()` must not become a singleton: specs construct one
+    // per case and expect it to start empty.
+    const a = new MemoryBackend()
+    const b = new MemoryBackend()
+    a.set('only-in-a', 'v')
+    expect(b.get('only-in-a')).toBeUndefined()
   })
 })

@@ -18,7 +18,7 @@
 
 import { KeyringBackend } from './backends/keyring.ts'
 import { FingerprintBackend } from './backends/fingerprint.ts'
-import { MemoryBackend } from './backends/memory.ts'
+import { sharedMemoryBackend } from './backends/memory.ts'
 import { FailoverStore } from './failover.ts'
 
 /** Options shared by every backend / the factory. */
@@ -93,11 +93,16 @@ function createFallbackStore(config: CredentialsStoreConfig): CredentialsStore {
   } catch {
     // Machine fingerprint unavailable (no machine ID) — fall back to memory.
   }
-  return new MemoryBackend(config)
+  // The shared instance, not a fresh one: the keyring and the encrypted file
+  // are process-external and therefore already common to every caller, while a
+  // private Map is not. Four plugins each call the factory, and on a machine
+  // with no keyring they must still be reading one store. See
+  // `./backends/memory.ts`.
+  return sharedMemoryBackend(config)
 }
 
 export { CREDENTIAL_SCOPE, CREDENTIALS_FILE_NAME, DEFAULT_SCOPE, KEYRING_SERVICE } from './scope.ts'
 export { KeyringBackend, __setKeyringModule } from './backends/keyring.ts'
 export { FingerprintBackend } from './backends/fingerprint.ts'
-export { MemoryBackend } from './backends/memory.ts'
+export { MemoryBackend, __resetSharedMemoryBackend, sharedMemoryBackend } from './backends/memory.ts'
 export { FailoverStore } from './failover.ts'

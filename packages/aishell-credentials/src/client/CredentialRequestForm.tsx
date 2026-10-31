@@ -46,6 +46,7 @@ import { CREDENTIAL_URL, type CredentialStatus, type SaveVerdict } from './crede
 import type { BrowserLoginHandle } from './login-flow.ts'
 import { openLoginWindow } from './login-flow.ts'
 import { decodeOutcome } from '../login-status.ts'
+import { afterClear, startPage } from './start-page.ts'
 import { SPINNER_CLASS } from './spinner.ts'
 import type { CredentialPrefill } from '../prefill.ts'
 import type { CredentialFormInteraction } from './CredentialFormInteraction.ts'
@@ -164,17 +165,26 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
    * and the way to the manual form. `manual` is the AK/SK form. `waiting` is a
    * browser login in flight.
    *
-   * The card opens on `choose` and settles on `manual` if the probe comes back
-   * negative, which is what the probe decides. Opening on `manual` and jumping
-   * to `choose` was worse in a way that is visible: the person saw the AK/SK
-   * fields, started reading them, and had them replaced underfoot a moment
-   * later. `undefined` is "not decided yet", and renders the card's frame with
-   * neither page's body — see `page === undefined` below.
+   * Where it opens depends on whether a credential is already stored — see
+   * {@link startPage}. `undefined` is "not decided yet", and renders the card's
+   * frame with neither page's body, which is what stops the fields appearing
+   * and being replaced a moment later.
    */
   const [page, setPage] = useState<'choose' | 'manual' | 'waiting' | undefined>(undefined)
 
   /** Seconds left before the login can no longer complete; `undefined` when idle. */
   const [secondsLeft, setSecondsLeft] = useState<number | undefined>(undefined)
+
+  /**
+   * Whether a credential is already stored, as of this open.
+   *
+   * Read from the status the chips read, so the card and the chip agree about
+   * whether there is anything to show. Captured by the probe effect below,
+   * whose empty dependency list makes it the value at mount — "was there a
+   * credential when this card opened", which is the question the first page
+   * answers.
+   */
+  const hasCredentials = status.hasAccessKey || status.hasSecretKey
 
   /**
    * Whether the person has started filling the manual form.
@@ -207,8 +217,15 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
   // Ask whether the browser-login path works here, once per open. Deliberately
   // not cached: reachability depends on a VPN or a tunnel that may have been
   // set up since the last attempt.
+  //
+  // The same call settles which page the card opens on, because both come from
+  // the same answer and doing them apart would show one then the other.
   useEffect(() => {
     let live = true
+    // Captured at mount: the first page answers "did this card open onto a
+    // credential that already exists", and the status can change while it is
+    // open — a save, a login, a clear — without that changing where it opened.
+    const alreadyConfigured = status.hasAccessKey || status.hasSecretKey
     void props.startBrowserLogin().then((handle) => {
       if (!live) {
         // The form closed while the probe was in flight. A listener is bound
@@ -217,10 +234,13 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
         return
       }
       setBrowserLogin(handle ?? null)
-      // The probe has answered, so the card can settle on a page. Reaching
-      // here before the person typed anything is the ordinary case; the
-      // interaction guard covers the other one.
-      if (!interacted.current) setPage(handle === null ? 'manual' : 'choose')
+      if (interacted.current) return
+      // Which page to open on is a rule of its own — see `./start-page.ts` for
+      // the table and why an already-configured card opens on the form.
+      setPage(startPage({
+        browserAvailable: handle !== null,
+        alreadyConfigured,
+      }))
     }).catch(() => {
       if (!live) return
       // Unreachable: the card is the manual form, as it has always been.
@@ -351,7 +371,16 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
     setError(undefined)
     try {
       const verdict = await clear()
-      if (!verdict.ok) setError(verdict.error ?? t('form.clear.failed'))
+      if (!verdict.ok) {
+        setError(verdict.error ?? t('form.clear.failed'))
+        return
+      }
+      // Cleared, so the question is once again how to authenticate — which is
+      // the choice page, and the only route to the browser login from here.
+      // See `./start-page.ts`.
+      if (!interacted.current) {
+        setPage(afterClear({ browserAvailable: browserLogin !== null && browserLogin !== undefined }))
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -403,10 +432,6 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
 
   const busy = saving || clearing
   const disabled = busy || !ak || !sk
-  // The clear button exists only when there is something to clear — the same
-  // condition the settings section used. A form opened because nothing is
-  // stored would otherwise show a clear button that can only ever fail.
-  const hasCredentials = status.hasAccessKey || status.hasSecretKey
 
   return (
     <div

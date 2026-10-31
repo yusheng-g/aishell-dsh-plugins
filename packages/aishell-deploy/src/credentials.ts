@@ -133,17 +133,37 @@ let cachedAccount: AccountIdentity | undefined
  * account" is answered by the same call the credential form uses — no second
  * notion of validity.
  *
- * @returns the identity, or `undefined` when the stored credentials cannot be
- *   verified. A missing identity is diagnostic-only, so this never fails a tool
- *   call; `list_existing_resources` is the one tool that turns it into its own
- *   error, because RMS needs the id as a path parameter.
+ * ## Why the failure is thrown rather than folded into `undefined`
+ *
+ * `undefined` used to cover both reasons verification can fail, and the two
+ * call for opposite responses. A credential IAM *rejected* is the person's to
+ * fix: re-authenticate. A credential IAM never saw — a timeout, DNS, a proxy —
+ * is nobody's mistake, and telling the person to re-authenticate sends them to
+ * re-enter a credential that was already correct.
+ *
+ * So the rejected case returns `undefined`, which is the "not authenticated"
+ * condition callers already handle, and every other failure throws with IAM's
+ * own words. A transient fault then surfaces as a transient fault.
+ *
+ * @returns the identity, or `undefined` when IAM rejected the credentials.
+ *   Also `undefined` when none are stored.
+ * @throws when IAM could not be reached, or answered something unusable — the
+ *   distinction `status === 0` and a 5xx draw from a rejection.
  */
 export async function loadAccount(): Promise<AccountIdentity | undefined> {
   if (cachedAccount !== undefined) return cachedAccount
   const credentials = readStoredCredentials()
   if (credentials === undefined) return undefined
   const result = await verifyCredentials(credentials, { region: credentials.region })
-  if (!result.ok) return undefined
+  if (!result.ok) {
+    // A rejection is about the credential; anything else is about the call.
+    // `status === 0` is the module's own marker for "never reached IAM", and a
+    // 5xx is IAM failing rather than refusing.
+    if (result.status === 0 || result.status >= 500) {
+      throw new Error(`${result.message} The stored credentials were not rejected — retry.`)
+    }
+    return undefined
+  }
   cachedAccount = {
     account_id: result.account.accountId,
     account_name: result.account.name,
