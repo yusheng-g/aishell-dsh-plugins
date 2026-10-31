@@ -166,6 +166,22 @@ const CLEAR_PATH = '/api/aishell/credentials/clear'
  */
 const CANCEL_PATH = '/api/aishell/credentials/cancel'
 
+/**
+ * Route the browser calls when the person confirms credentials already stored.
+ *
+ * The store is not touched, and nothing is verified: the card only offers this
+ * when a credential is present, and the tool that asked re-reads and verifies
+ * the store for itself. So this answers one question — "the person looked at
+ * the account and is done" — and settles the request waiting on it.
+ *
+ * Why it has to exist at all: a signed-in person has no other way to answer a
+ * blocked `aishell__auth`. The save route is the only other thing that settles
+ * a request, and it needs a credential to post; without this, someone who was
+ * already authenticated could only leave the card by logging out, which
+ * destroys the credential the call was waiting to use.
+ */
+const CONFIRM_PATH = '/api/aishell/credentials/confirm'
+
 /** Largest credential body accepted; a real payload is well under 1 KiB. */
 const MAX_BODY_BYTES = 8 * 1024
 
@@ -575,6 +591,33 @@ export function apply(ctx: Context, config: Config): void {
       return Response.json({ ok: true })
     },
   }), 'aishell-credentials: cancel route')
+
+  // Confirming credentials already stored. Settles as `submitted`, not
+  // `cancelled`: the person did not decline, they confirmed an account the
+  // store already holds, and the tool that asked re-reads and verifies it on
+  // waking. Token-checked for the same reason the cancel route is — the
+  // browser can deliver an answer for a form that has since been superseded.
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: CONFIRM_PATH,
+    methods: ['POST'],
+    requestBody: 'buffered',
+    fetch: async (request: Request): Promise<Response> => {
+      let body: unknown
+      try {
+        body = await request.json()
+      } catch {
+        return Response.json({ ok: false, error: 'Request body is not valid JSON.' }, { status: 400 })
+      }
+      const token = (body as { token?: unknown } | null | undefined)?.token
+      if (typeof token !== 'string' || token === '') {
+        return Response.json({ ok: false, error: 'token is required.' }, { status: 400 })
+      }
+      if (pendingForm !== undefined && pendingForm.request.token === token) {
+        settleFormRequest({ kind: 'submitted' }, pendingForm)
+      }
+      return Response.json({ ok: true })
+    },
+  }), 'aishell-credentials: confirm route')
 
   // Environment prefills for the form. Read once per open, never persisted:
   // the values go host -> page and nowhere else. See `./prefill.ts` for why

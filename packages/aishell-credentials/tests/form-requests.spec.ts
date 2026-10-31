@@ -208,6 +208,57 @@ describe('credential form requests — releasing the shared form', () => {
     expect(response.status).toBe(400)
   })
 })
+
+describe('credential form requests — confirming credentials already stored', () => {
+  it('settles a waiting call as submitted, without touching the store', async () => {
+    // The signed-in card's affirmative action. A person who was already
+    // authenticated has no credential to post, so the save route — the only
+    // other thing that settles a request — can never answer their blocked
+    // call. Confirm is what does, and it must read as "done", not "declined".
+    const open = mount()
+    const waiting = open('session-1')
+    const token = writtenRequests[0]?.token ?? ''
+
+    const response = await post('/api/aishell/credentials/confirm', { token })
+
+    expect(response.status).toBe(200)
+    await expect(waiting).resolves.toEqual({ kind: 'submitted' })
+  })
+
+  it('takes the form out of the document, so a later call gets a fresh one', async () => {
+    // The request field is persisted. A confirm that settled the promise
+    // without clearing the document would leave a request the browser reopens
+    // on the next boot, and every later call would join a settled promise.
+    const open = mount()
+    const first = open('session-1')
+    await post('/api/aishell/credentials/confirm', { token: writtenRequests[0]?.token ?? '' })
+
+    const second = open('session-1')
+    expect(second).not.toBe(first)
+    expect(writtenRequests).toHaveLength(2)
+  })
+
+  it('ignores a confirm whose token names a superseded form', async () => {
+    // Same reasoning as the cancel route: the browser can deliver an answer
+    // for a form that has since been replaced, and settling the current one
+    // would end a call the person is still looking at.
+    const open = mount()
+    const waiting = open('session-1')
+
+    await post('/api/aishell/credentials/confirm', { token: 'not-this-one' })
+
+    let settled = false
+    void (waiting as Promise<unknown>).then(() => { settled = true })
+    await new Promise(resolve => setTimeout(resolve, 10))
+    expect(settled).toBe(false)
+  })
+
+  it('rejects a confirm with no token', async () => {
+    mount()
+    const response = await post('/api/aishell/credentials/confirm', {})
+    expect(response.status).toBe(400)
+  })
+})
 describe('a request left over from a previous process', () => {
   /** Mount with a request already sitting in the document, as a restart leaves it. */
   function mountWithStaleRequest(): void {

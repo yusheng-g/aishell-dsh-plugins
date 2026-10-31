@@ -21,7 +21,7 @@ export const zh = {
   'mode.switchToReadwrite': '切换为读写模式',
 
   // Credential form — hint and field copy shared by both entry paths.
-  'section.credentials.hint.prefix': '需要进行华为云 IAM 认证，建议从',
+  'section.credentials.hint.prefix': '建议从',
   'section.credentials.hint.link': 'API Explorer',
   'section.credentials.hint.suffix': '获取临时凭据，避免使用永久凭据。',
   'section.credentials.saving': '保存中…',
@@ -32,6 +32,7 @@ export const zh = {
   'form.title': '华为云 IAM 认证',
   'form.or': '或者',
   'form.signedIn': '已登录',
+  'form.confirm': '确认',
   'form.logout': '退出',
 
   // Signed out — the browser route. Its button carries the route's whole
@@ -94,7 +95,7 @@ export const en = {
   'mode.switchToReadwrite': 'Switch to read-write mode',
 
   // Credential form — hint and field copy shared by both entry paths.
-  'section.credentials.hint.prefix': 'Authenticate against Huawei Cloud IAM. Obtain temporary credentials from',
+  'section.credentials.hint.prefix': 'Obtain temporary credentials from',
   'section.credentials.hint.link': 'API Explorer',
   'section.credentials.hint.suffix': 'and avoid permanent ones.',
   'section.credentials.saving': 'Saving…',
@@ -103,13 +104,14 @@ export const en = {
   'form.title': 'Huawei Cloud IAM authentication',
   'form.or': 'or',
   'form.signedIn': 'Signed in',
+  'form.confirm': 'Confirm',
   'form.logout': 'Logout',
 
   // Signed out — the browser route.
   'form.browser.section': 'Option 1: sign in with a browser',
   'form.browser.action': 'Sign in',
   'form.browser.checking': 'Checking this environment…',
-  'form.browser.unsupported': 'This environment does not support that method.',
+  'form.browser.unsupported': 'This environment does not support this method.',
   'form.browser.unsupportedLabel': 'Unsupported',
   'form.browser.cancelLabel': 'Cancel sign-in',
   'form.browser.running': 'Signing in ({time})',

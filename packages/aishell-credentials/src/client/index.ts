@@ -68,6 +68,8 @@ const CREDENTIALS_ROUTE = 'api/aishell/credentials'
 const CLEAR_ROUTE = 'api/aishell/credentials/clear'
 /** Cancel route; names the request token the person declined. */
 const CANCEL_ROUTE = 'api/aishell/credentials/cancel'
+/** Confirm route; names the request token the person accepted as already stored. */
+const CONFIRM_ROUTE = 'api/aishell/credentials/confirm'
 /** Prefill route; returns the values the host's environment already holds. */
 const PREFILL_ROUTE = 'api/aishell/credentials/prefill'
 /**
@@ -271,17 +273,22 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => () => { visibility.dispose() }, 'aishell-credentials: credential form teardown')
 
   /**
-   * Record a cancel against the request it belongs to.
+   * Answer the request this form is open for, if any.
    *
    * Only when this form was opened by a request: a chip-opened form has no
-   * request behind it, and recording a cancel for one would make the *next*
-   * `auth` call believe the person refused a question nobody asked.
+   * request behind it, and answering one would make the *next* `auth` call
+   * believe the person had acted on a question nobody asked.
+   *
+   * The token is spent either way, so a second press cannot answer twice, and a
+   * later request with the same token is not mistaken for this one.
+   *
+   * @param route - the cancel or confirm route to post to.
    */
-  const cancelRequest = (): void => {
+  const answerRequest = (route: string): void => {
     const token = pendingRequestToken
     pendingRequestToken = undefined
     if (token === undefined) return
-    void fetch(CANCEL_ROUTE, {
+    void fetch(route, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ token }),
@@ -370,7 +377,11 @@ export function apply(ctx: ClientContext): void {
       startBrowserLogin: () => startLogin(),
       clear: () => clearBothStores(t),
       close: () => { visibility.close() },
-      cancel: () => { cancelRequest(); visibility.close() },
+      cancel: () => { answerRequest(CANCEL_ROUTE); visibility.close() },
+      // Credentials are already stored and the person is done looking at them.
+      // Nothing is written or verified here: the tool that asked re-reads and
+      // verifies the store itself, so this only has to end the wait.
+      confirm: () => { answerRequest(CONFIRM_ROUTE); visibility.close() },
     }),
   }, CredentialRequestForm)), 'aishell-credentials: credential form')
 }

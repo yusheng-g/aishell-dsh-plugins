@@ -9,9 +9,10 @@
  *
  * The card shows **one** of two things, and nothing else:
  *
- *   - **Signed in** — the account name and a way out. No inputs, because the
- *     question a signed-in person has is "who am I and how do I leave", not
- *     "what is your access key".
+ *   - **Signed in** — the account name, a way to accept it, and a way out. No
+ *     inputs, because the question a signed-in person has is "who am I, and am
+ *     I done", not "what is your access key". `确认` answers a waiting
+ *     `aishell__auth`; `退出` clears the credential.
  *   - **Not signed in** — both ways to obtain a credential, side by side.
  *
  * An earlier version spread this across four pages (`choose` / `manual` /
@@ -101,6 +102,17 @@ export interface CredentialRequestFormInjected {
   /** Withdraw the card after saving — restores the ordinary composer. */
   close: () => void
   /**
+   * Accept the stored credentials and withdraw the card.
+   *
+   * The signed-in card's affirmative action: the person looked at the account
+   * and is done. Distinct from {@link close} because it also answers a waiting
+   * `aishell__auth` — without it, a blocked call could only be answered by
+   * logging out, which destroys the credential it was waiting to use.
+   *
+   * Writes nothing and verifies nothing; the caller re-reads the store.
+   */
+  confirm: () => void
+  /**
    * Decline: withdraw the card and tell the host this request was refused.
    *
    * The difference matters. Without it the host cannot tell "the person said
@@ -124,7 +136,7 @@ export type CredentialRequestFormProps =
  */
 export function CredentialRequestForm(props: CredentialRequestFormProps): ReactNode {
   const t = props.t
-  const { save, clear, close, cancel } = props
+  const { save, clear, close, cancel, confirm } = props
   const status = props.useCredentials(snapshot => snapshot)
   const [ak, setAk] = useState('')
   const [sk, setSk] = useState('')
@@ -506,7 +518,11 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
                 {status.accessKeyIdHint === '' ? t('form.signedIn') : status.accessKeyIdHint}
               </span>
             </div>
-            <div style={{ display: 'flex' }}>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" onClick={confirm} disabled={busy}
+                style={buttonStyle(busy, 'primary')}>
+                {t('form.confirm')}
+              </button>
               <button type="button" onClick={() => { void onClear() }} disabled={busy}
                 style={buttonStyle(busy)}>
                 {clearing ? t('form.clearing') : t('form.logout')}
@@ -540,15 +556,16 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
                 <span role="status" style={notice}>{t('form.browser.unsupported')}</span>
               )}
 
+              {/* Natural width, like the AK/SK buttons below it and like this
+                  one before the card was merged. The row holds a single short
+                  label, so stretching it to the card's full width bought
+                  nothing and read as a mistake. */}
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <button
                   type="button"
                   onClick={phase === 'running' ? onCancelLogin : onBrowserLogin}
                   disabled={button.disabled}
-                  style={{
-                    ...buttonStyle(button.disabled, button.disabled ? 'secondary' : 'primary'),
-                    flex: 1,
-                  }}
+                  style={buttonStyle(button.disabled, button.disabled ? 'secondary' : 'primary')}
                 >
                   {t(button.label)}
                 </button>
