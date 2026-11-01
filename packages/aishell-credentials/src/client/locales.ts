@@ -42,10 +42,12 @@ export const zh = {
   'form.browser.action': '登录',
   'form.browser.checking': '环境检测中…',
   'form.browser.unsupported': '当前环境不支持该方式。',
-  'form.browser.unsupportedLabel': '不支持',
   'form.browser.cancelLabel': '取消登录',
-  // `{time}` is `m:ss`; see `formatCountdown` for why it is not spelled out.
-  'form.browser.running': '登录中（{time}）',
+  // The two words held inside the dial's ring. Short on purpose: the ring is
+  // narrow, and a sentence would either overflow it or force the ring wide
+  // enough to stop reading as a dial. The countdown sits under the ring as
+  // `m:ss` — see `formatCountdown` for why it is not spelled out.
+  'form.browser.runningLabel': '登录中',
   'form.browser.notOpened': '若浏览器未自动打开，请',
   'form.browser.copyLink': '手动复制链接到浏览器打开',
   'form.browser.blocked': '浏览器拦截了新标签页，请允许弹出窗口后重试。',
@@ -112,9 +114,8 @@ export const en = {
   'form.browser.action': 'Sign in',
   'form.browser.checking': 'Checking this environment…',
   'form.browser.unsupported': 'This environment does not support this method.',
-  'form.browser.unsupportedLabel': 'Unsupported',
   'form.browser.cancelLabel': 'Cancel sign-in',
-  'form.browser.running': 'Signing in ({time})',
+  'form.browser.runningLabel': 'Signing in',
   'form.browser.notOpened': 'If the browser did not open,',
   'form.browser.copyLink': 'copy the link into your browser',
   'form.browser.blocked': 'The browser blocked the new tab. Allow pop-ups for this page, then try again.',

@@ -58,11 +58,14 @@ export function browserButton(phase: LoginPhase, hasCountdown: boolean): Browser
       // checking state its own verb would report the same fact twice.
       return { label: 'form.browser.action', disabled: phase !== 'ready' }
     case 'unsupported':
-      // Ruled out for how this page is reached: the browser may be on another
-      // machine, or there may be no route to the login service. Shown rather
-      // than hidden so the route's existence is not a secret, and disabled
-      // because pressing it would do nothing.
-      return { label: 'form.browser.unsupportedLabel', disabled: true }
+      // Same label as the ready state, greying disabled. The sentence above
+      // already says the environment does not support this, so a label
+      // repeating it would say one thing twice — and it would drop the verb,
+      // leaving a grey button that no longer names what it would have done.
+      // The disabled state is what reports "not available"; the text stays the
+      // name of the action. Shown rather than hidden so the route's existence
+      // is not a secret.
+      return { label: 'form.browser.action', disabled: true }
     case 'running':
       // The same button becomes the way out, which is why a login in flight
       // needs no separate page.

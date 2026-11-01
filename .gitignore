@@ -1,6 +1,7 @@
 .vscode
 .claude
 .opencode
+.scratch
 node_modules/
 lib/
 dist/

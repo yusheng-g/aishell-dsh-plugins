@@ -181,9 +181,14 @@ window.matchMedia = (query) => {
         }
       }
     }
+    // The COUNT is not pinned here. How many cards ship is the strip's own
+    // fact and is asserted against the DOM below; what this checks is that
+    // every card the dictionary declares is complete in both locales, so
+    // adding a card cannot pass by being half-translated.
     record('every card carries title+gloss+prompt in both locales',
-      missing.length === 0 && ids.length === 4,
+      missing.length === 0 && ids.length > 0,
       `${ids.length} cards` + (missing.length ? `, missing ${missing.join(',')}` : ''))
+    window.__CARD_COUNT__ = ids.length
   }
   const props = {
     t: (key) => (dicts?.zh ?? {})[key] ?? key,
@@ -221,13 +226,18 @@ window.matchMedia = (query) => {
     body?.children.length + ' child(ren)')
 
   if (strip) {
-    const n = strip.getAttribute('data-aishell-suggestions')
-    record('strip reports 4 suggestions', n === '4', n)
+    // The shipped card count, published by the strip itself. Every ring
+    // assertion below is derived from it rather than from a literal, so
+    // adding or removing a card does not need this suite edited — and a
+    // mismatch between the dictionary and the strip is caught here.
+    const n = Number(strip.getAttribute('data-aishell-suggestions'))
+    record('the strip agrees with the dictionary on how many cards exist',
+      n === window.__CARD_COUNT__, `strip=${n} dictionary=${window.__CARD_COUNT__}`)
 
-    // Ring: 4 cards rendered COPIES=3 times = 12 card nodes.
+    // Ring: every card rendered COPIES=3 times.
     const allCards = strip.querySelectorAll('button')
-    record('renders 3 copies of the cards (ring)', allCards.length === 12,
-      String(allCards.length))
+    record('renders 3 copies of the cards (ring)', allCards.length === n * 3,
+      `${allCards.length} nodes for ${n} cards x3`)
 
     // The viewport clips; the track is wider than it.
     const track = document.querySelector('[data-aishell-suggestion-track]')
@@ -359,9 +369,12 @@ window.matchMedia = (query) => {
         .filter(tile => tile !== null)
         .map(tile => getComputedStyle(tile).backgroundColor)
       const distinctTiles = new Set(allTiles)
+      // One colour per card: as many distinct tiles as there are cards. Read
+      // off the count the strip published rather than a literal, so the claim
+      // survives the set growing.
       record('every card tile is a different colour',
-        distinctTiles.size === 4,
-        `${distinctTiles.size} distinct across ${allTiles.length} cards`)
+        distinctTiles.size === n,
+        `${distinctTiles.size} distinct across ${allTiles.length} nodes for ${n} cards`)
       // A tile must be a SOLID block, not a tint: an opaque fill is what gives
       // the glyph something to sit on. A tint of the hue measures 1.8–2.8
       // against its own glyph, a solid ground 5.4–9.9.
@@ -399,7 +412,7 @@ window.matchMedia = (query) => {
       // 4.5 is the WCAG AA bar for text; this is a decorative glyph, but the
       // solid tile is a strong ground and there is no reason to accept less.
       record('every glyph is readable on its own tile',
-        tileContrasts.length === 12 && worst >= 4.5,
+        tileContrasts.length === n * 3 && worst >= 4.5,
         `worst ${worst.toFixed(2)} of ${tileContrasts.length} (bar 4.5)`)
       // The tile must be readable in BOTH themes, and that is a live claim rather
       // than a definition: the tiles are static, but a themed token creeping
@@ -425,7 +438,7 @@ window.matchMedia = (query) => {
       const darkWorst = Math.min(...darkContrasts)
       const afterColours = tileColours()
       record('every glyph is readable on its tile in the DARK theme too',
-        darkContrasts.length === 12 && darkWorst >= 4.5,
+        darkContrasts.length === n * 3 && darkWorst >= 4.5,
         `worst ${darkWorst.toFixed(2)} of ${darkContrasts.length} (bar 4.5)`)
       record('the tile colour is identical in both themes',
         JSON.stringify(beforeColours) === JSON.stringify(afterColours),
@@ -449,7 +462,7 @@ window.matchMedia = (query) => {
       const grounds = [...document.querySelectorAll('[data-aishell-suggestion-track] > button')]
         .map((card) => getComputedStyle(card).backgroundColor)
       record('each card ground carries its own tint, and they differ',
-        new Set(grounds).size === 4, `${new Set(grounds).size} distinct grounds of ${grounds.length}`)
+        new Set(grounds).size === n, `${new Set(grounds).size} distinct grounds of ${grounds.length}`)
       record('the wash keeps the card translucent',
         grounds.every((g) => alphaOf(g) > 0 && alphaOf(g) < 0.5),
         `alpha ${alphaOf(grounds[0]).toFixed(3)} (must stay well under 1)`
@@ -599,30 +612,38 @@ window.matchMedia = (query) => {
       at0.join(' | '))
 
     // One click advances ONE card — the ring's defining property. A scroll
-    // range could only produce one distinct position for four cards.
+    // range could only produce one distinct position for n cards, because its
+    // range is `content - viewport`. So the ring owes exactly n positions, and
+    // pressing n times must visit all of them and land back where it started.
     const next = document.querySelector('button[aria-label="下一个示例"]')
     const prev = document.querySelector('button[aria-label="上一个示例"]')
     const seen = [at0.join('|')]
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < n; i++) {
       next.click()
       await settle()
       seen.push(shown().join('|'))
     }
     const distinct = new Set(seen)
-    record('four presses visit four distinct windows', distinct.size === 4,
+    record(`${n} presses visit ${n} distinct windows`, distinct.size === n,
       `${distinct.size} distinct: ${[...distinct].map(x => x.split('|')[0]).join(' > ')}`)
-    record('after four presses the ring is back at the start',
-      seen[4] === seen[0], `${seen[4]} vs ${seen[0]}`)
+    record(`after ${n} presses the ring is back at the start`,
+      seen[n] === seen[0], `${seen[n]} vs ${seen[0]}`)
 
-    // The wrap is visible, not a jump: position 2 must show cards 3,4,1.
-    record('the window wraps through the middle (cards 3,4,1)',
-      seen[2].startsWith(titles[2]) && seen[2].includes(titles[3]) && seen[2].includes(titles[0]),
-      seen[2])
+    // The wrap is visible, not a jump. The window that WRAPS is the one whose
+    // run passes the last card — at `n - VISIBLE + 1` steps in, the window
+    // holds the tail of the list and the head of it together. Derived rather
+    // than written as a literal: with n cards and three visible, that step is
+    // `n - 2`, so it moves when the set does.
+    const wrapAt = n - 2
+    record('the window wraps through the middle',
+      seen[wrapAt].includes(titles[n - 1]) && seen[wrapAt].includes(titles[0]),
+      `step ${wrapAt}: ${seen[wrapAt]}`)
 
-    // Backwards must retrace the same windows.
+    // Backwards must retrace the same windows. `prev` from the current
+    // position lands on the window one step back from where the walk ended.
     prev.click()
     await settle()
-    record('prev retraces the ring', shown().join('|') === seen[3], shown().join('|'))
+    record('prev retraces the ring', shown().join('|') === seen[n - 1], shown().join('|'))
 
     // The window must never expose a gap: every visible slot holds a card.
     let gaps = 0
@@ -761,6 +782,14 @@ window.matchMedia = (query) => {
 
     // Reduced motion must stop it again — the reader who asked for stillness
     // must not get a strip that moves on its own.
+    //
+    // Settle first. The check above waits 1900ms against a 1500ms interval, so
+    // the tick it triggered can still be mid-slide (520ms) when sampling
+    // starts; the first frame would then be caught in motion and read as a
+    // second distinct position, failing a strip that had in fact stopped. The
+    // wait is longer than one slide and shorter than one interval, so it lands
+    // between slides.
+    await new Promise(r => setTimeout(r, 900))
     window.setReducedMotion(true)
     await new Promise(r => setTimeout(r, 100))
     const stillSamples = [transformOf()]

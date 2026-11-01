@@ -77,7 +77,7 @@
  *
  * ## Auto-rotation
  *
- * The strip shows three of four cards, so the fourth would otherwise be
+ * The strip shows three of five cards, so two would otherwise be
  * invisible to anyone who does not touch the arrows. It advances one card
  * every {@link AUTOPLAY_INTERVAL_MS}, pausing on hover, on keyboard focus, in
  * a background tab, and under `prefers-reduced-motion`. The policy itself
@@ -377,7 +377,7 @@ function Card({ suggestion, onPick, t }: {
           //
           // `--dsw-static-neutral-bluish-1000` is `#0f1115` in BOTH themes, so
           // the pairing is stable. It also happens to be the better of the two
-          // options on every one of these hues — measured on the four tiles,
+          // options on every one of these hues — measured on the five tiles,
           // ink gives 5.42–8.29 where white gives 2.28–3.49. These hues are all
           // light enough that dark-on-light is simply correct; the familiar
           // "saturated tile, white glyph" instinct is wrong for this palette.
@@ -724,7 +724,7 @@ export function SuggestionCards(props: SuggestionCardsProps): ReactNode {
   if (mount === null) return null
 
   // Rendered COPIES times so the window always has neighbours to slide into;
-  // a four-card ring cannot show positions 2 and 3 from a single copy.
+  // a five-card ring cannot show positions 2 and 3 from a single copy.
   const cards = ring
     ? Array.from({ length: ringLength(n) }, (_, i) => SUGGESTIONS[i % n]!)
     : SUGGESTIONS

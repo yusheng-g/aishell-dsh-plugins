@@ -26,7 +26,7 @@
  *
  * Three cards share one row, which at the default column leaves roughly 150px
  * per title — about seven CJK glyphs, or noticeably more Latin ones. Measured
- * against the shipped set: every title fits at 560px and above, and all four
+ * against the shipped set: every title fits at 560px and above, and all five
  * clip below ~460px. Keep them within a couple of characters of each other —
  * the longest one is otherwise the only card that ever shows an ellipsis,
  * which reads as a bug rather than as a long name.
@@ -57,14 +57,14 @@ export interface Suggestion {
 }
 
 /** The icon set this strip can draw. Keys are local to this plugin. */
-export type SuggestionIcon = 'cloud' | 'deploy' | 'architecture' | 'cost'
+export type SuggestionIcon = 'cloud' | 'deploy' | 'architecture' | 'cost' | 'security'
 
 /**
  * The tile colour for one card, as the shell's own token names.
  *
  * ## Why each card carries its own hue
  *
- * The first version drew every icon in one accent, on the reasoning that four
+ * The first version drew every icon in one accent, on the reasoning that five
  * hues beside the brand mark would read as noise. That was a guess, and the
  * shell contradicts it: `FileTypeIcon` gives every item in a row its own hue
  * (`code` blue, `excel` green, `folder` amber, `image` violet), which is the
@@ -87,15 +87,17 @@ export type SuggestionIcon = 'cloud' | 'deploy' | 'architecture' | 'cost'
  * artwork. The same value is reused here rather than inventing a second one,
  * and it is the only literal colour in this plugin.
  *
- * The four were picked to clear three bars at once, in both themes:
+ * The five were picked to clear three bars at once, in both themes:
  *
  *   - glyph on its tile >= 4.5 — measured 5.42 at worst (violet);
  *   - tile against the card >= 1.6 — measured 2.05 at worst;
  *   - worst pairwise colour distance >= 30 (CIE76 dE) — measured 38.7.
  *
- * The last bar is the one that matters for "four colours, not one blur": an
+ * The last bar is the one that matters for "five colours, not one blur": an
  * obvious-looking pick like blue + violet measures only 17.5 apart, which is
- * why this is measured rather than eyeballed.
+ * why this is measured rather than eyeballed. Adding the fifth hue did not
+ * move either floor — red's nearest neighbour is amber at 42.9, and the
+ * tightest pair is still blue vs violet.
  */
 export interface SuggestionHue {
   /**
@@ -151,12 +153,32 @@ export const SUGGESTIONS: readonly Suggestion[] = [
   {
     id: 'billing',
     icon: 'cost',
-    // The 600 step rather than 400/500: amber is the lightest of the four, and
+    // The 600 step rather than 400/500: amber is the lightest of the set, and
     // at 400 the tile fell to 1.72 against the card in light mode — barely an
     // object. The darker step reads as one in both themes.
     hue: { tile: 'var(--dsw-static-amber-600)' },
     titleKey: 'suggestion.billing.title',
     glossKey: 'suggestion.billing.gloss',
     promptKey: 'suggestion.billing.prompt',
+  },
+  {
+    id: 'security',
+    icon: 'security',
+    // The palette's only remaining family. The theme ships amber, blue,
+    // deepseek, green, neutral and red; the first four cards take blue, green,
+    // the local violet and amber, so red is what is left — which is also the
+    // colour a security review would want.
+    //
+    // 400 rather than 500 or 600, measured against the same three bars the
+    // rest of this file was chosen by. Glyph on tile: 5.75 at 400, 5.02 at
+    // 500, 4.20 at 600 — and 600 is under the 4.5 bar, so it is out. 400 also
+    // keeps the whole set's floor where it was (violet's 5.42), where 500
+    // would lower it. Separation is comfortable either way: red's nearest
+    // neighbour is amber at 42.9 dE, over the 30 bar. With red added, the
+    // set's tightest pair is still blue vs violet at 38.7 — unchanged.
+    hue: { tile: 'var(--dsw-static-red-400)' },
+    titleKey: 'suggestion.security.title',
+    glossKey: 'suggestion.security.gloss',
+    promptKey: 'suggestion.security.prompt',
   },
 ]

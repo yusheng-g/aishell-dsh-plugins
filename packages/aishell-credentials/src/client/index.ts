@@ -41,6 +41,7 @@ import { probeBrowserRoute, startBrowserLogin as startLogin } from './login-flow
 import type { CredentialPrefill } from '../prefill.ts'
 import { createCredentialFormVisibility } from './credential-form-visibility.ts'
 import { installChipStyles } from './huawei-mark.ts'
+import { installFormMotionStyles } from './form-motion.ts'
 import { NS, zh, en, type AishellLocaleKey } from './locales.ts'
 
 /** Non-secret status fields of the Host entry this page reads. */
@@ -180,6 +181,11 @@ export function apply(ctx: ClientContext): void {
   // per-component installer would contend for the same dedupe key. Owning it
   // on this fiber is also what makes a reload pick up an edited rule.
   installChipStyles(ctx)
+
+  // The card's animations: the running state's spinner and its progress line.
+  // Installed on this fiber for the same reason the chip sheet is — one owner
+  // for one dedupe key, and a reload picks up an edited rule.
+  installFormMotionStyles(ctx)
 
   const form = ctx.configForms.get<AishellSettings>(AISHELL_CREDENTIALS_NS)
   // Presence + verdict the form and the chips report: the Host-written

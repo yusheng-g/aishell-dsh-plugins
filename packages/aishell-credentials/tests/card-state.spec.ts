@@ -35,13 +35,30 @@ describe('the browser-login button', () => {
     })
   })
 
-  it('names the refusal and refuses a press when the route cannot run here', () => {
+  it('keeps the verb and refuses a press when the route cannot run here', () => {
     // A browser on another machine, or no route to the login service. Shown so
     // the route's existence is not a secret; disabled because it cannot work.
+    //
+    // The label stays the action's name. The sentence above the button already
+    // says the environment does not support this, so a label repeating it would
+    // say one thing twice and leave a grey button that no longer names what it
+    // would have done.
     expect(browserButton('unsupported', false)).toEqual({
-      label: 'form.browser.unsupportedLabel',
+      label: 'form.browser.action',
       disabled: true,
     })
+  })
+
+  it('shares one label across every state that is not a login in flight', () => {
+    // Checking, ready and unsupported differ only in whether the press is
+    // accepted. The line above the button carries the state; the label carries
+    // the action, which does not change when the environment refuses it.
+    const labels = new Set([
+      browserButton('checking', false).label,
+      browserButton('ready', false).label,
+      browserButton('unsupported', false).label,
+    ])
+    expect([...labels]).toEqual(['form.browser.action'])
   })
 
   it('becomes the way out while a login is running', () => {

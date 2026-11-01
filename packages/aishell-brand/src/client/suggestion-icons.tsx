@@ -1,7 +1,7 @@
 /**
  * Inline SVG artwork for the suggestion cards.
  *
- * Inline rather than an icon dependency: the strip draws four shapes, and a
+ * Inline rather than an icon dependency: the strip draws five shapes, and a
  * dependency would add a package, a version to track, and a bundle face to
  * keep in step with the host.
  *
@@ -13,13 +13,13 @@
  *
  * The first draft drew "deploy" as a box with an arrow leaving it — which
  * reads as SHARE or export, the one meaning this card must not carry. A
- * glyph in a row of four is read at a glance and out of context, so each one
+ * glyph in a row is read at a glance and out of context, so each one
  * has to be recognisable on its own:
  *
  *   - nothing may resemble the share glyph (box + outward arrow) or the
  *     external-link glyph (box + arrow through a corner);
  *   - every shape is closed and filled-ish in silhouette, because outlines
- *     at 20px in a row of four blur into each other;
+ *     at 20px in a row blur into each other;
  *   - no glyph carries more than three strokes, so they stay distinguishable
  *     at the size they are actually drawn.
  *
@@ -123,6 +123,31 @@ function CostIcon(): ReactNode {
   )
 }
 
+/**
+ * A shield with a check: the security review.
+ *
+ * A shield is the one shape in this set that carries "protection" on its own,
+ * and the check inside it reads as an inspection that came back — which is
+ * the tool's actual job (it reports what it found, not that all is well).
+ *
+ * Chosen over a magnifier, which was the other candidate: a magnifier and the
+ * already-shipped cost glyph both reduce to "a rounded outline with a small
+ * mark inside" at 17px, and magnifiers are the generic stand-in for any
+ * lookup. The shield keeps this glyph's silhouette distinct from the others.
+ *
+ * The check's elbow sits at x=11.2 and its tail rises to the shield's inner
+ * edge; both strokes stay inside the outline so nothing breaks the closed
+ * silhouette the shape rules ask for.
+ */
+function SecurityIcon(): ReactNode {
+  return (
+    <>
+      <Stroke d="M12 3 4.8 5.9v5.3c0 4.3 2.9 8.3 7.2 9.9 4.3-1.6 7.2-5.6 7.2-9.9V5.9z" />
+      <Stroke d="m8.9 12.1 2.3 2.3 4.4-4.4" />
+    </>
+  )
+}
+
 /** Resolve one icon key to its glyph. */
 export function SuggestionIconArt({
   icon,
@@ -134,6 +159,7 @@ export function SuggestionIconArt({
       {icon === 'deploy' && <DeployIcon />}
       {icon === 'architecture' && <ArchitectureIcon />}
       {icon === 'cost' && <CostIcon />}
+      {icon === 'security' && <SecurityIcon />}
     </svg>
   )
 }

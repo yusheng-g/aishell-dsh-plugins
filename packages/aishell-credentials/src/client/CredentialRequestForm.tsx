@@ -48,6 +48,15 @@ import type { BrowserLoginHandle } from './login-flow.ts'
 import { openLoginWindow } from './login-flow.ts'
 import { decodeOutcome } from '../login-status.ts'
 import { browserButton, formatCountdown, type BrowserButtonState, type LoginPhase } from './card-state.ts'
+import {
+  DIAL_CLASS,
+  DIAL_DOT_CLASS,
+  DIAL_DOT_COUNT,
+  DIAL_LABEL_CLASS,
+  DIAL_RING_CLASS,
+  PROGRESS_CLASS,
+  PROGRESS_TRACK_CLASS,
+} from './form-motion.ts'
 import type { CredentialPrefill } from '../prefill.ts'
 import type { CredentialFormInteraction } from './CredentialFormInteraction.ts'
 
@@ -152,6 +161,13 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
   const [login, setLogin] = useState<BrowserLoginHandle | null | undefined>(undefined)
   const [phase, setPhase] = useState<LoginPhase>('checking')
   const [secondsLeft, setSecondsLeft] = useState<number | undefined>(undefined)
+  /**
+   * The window this login started with, held so the progress line can compute
+   * its fraction. `secondsLeft` alone cannot: a fraction needs the denominator,
+   * and reading it back off the handle would give a value that changes when a
+   * later login replaces it — while an earlier one's line is still on screen.
+   */
+  const [loginWindowSeconds, setLoginWindowSeconds] = useState<number | undefined>(undefined)
 
   /**
    * Whether a credential is stored, read live rather than captured.
@@ -251,7 +267,10 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
 
   // Drop the countdown when a login ends, so a later attempt starts fresh.
   useEffect(() => {
-    if (phase !== 'running') setSecondsLeft(undefined)
+    if (phase !== 'running') {
+      setSecondsLeft(undefined)
+      setLoginWindowSeconds(undefined)
+    }
   }, [phase])
 
   // The login's outcome, written by the host when the credential lands. Read
@@ -331,7 +350,12 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
     tab.navigate(handle.loginUrl)
     setLogin(handle)
     setPhase('running')
-    setSecondsLeft(handle.expiresInSeconds > 0 ? handle.expiresInSeconds : undefined)
+    // A service that reports no window leaves both unset: there is nothing to
+    // count and no fraction to draw, and inventing either would put a number on
+    // screen the listener does not honour.
+    const window = handle.expiresInSeconds > 0 ? handle.expiresInSeconds : undefined
+    setSecondsLeft(window)
+    setLoginWindowSeconds(window)
   }
 
   /**
@@ -433,6 +457,12 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
   })
   const buttonStyle = (disabled: boolean, kind: 'primary' | 'secondary' | 'quiet' = 'secondary'):
   React.CSSProperties => ({
+    // Fills its share of the row rather than sizing to its label. Every button
+    // on this card sits in a row of one or two, so this makes the rows line up
+    // on the same left and right edges — and it stops the width changing when
+    // a label does (`登录` → `取消登录`), which read as the control moving
+    // under the pointer.
+    flex: 1,
     height: 34,
     padding: '0 16px',
     borderRadius: 8,
@@ -518,7 +548,7 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
                 {status.accessKeyIdHint === '' ? t('form.signedIn') : status.accessKeyIdHint}
               </span>
             </div>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 12 }}>
               <button type="button" onClick={confirm} disabled={busy}
                 style={buttonStyle(busy, 'primary')}>
                 {t('form.confirm')}
@@ -539,12 +569,66 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
                 {t('form.browser.section')}
               </span>
 
-              {/* The line above the button reports the attempt; the line below
-                  is the standing instruction. Centred while running, because
-                  the countdown is the thing being watched. */}
-              {phase === 'running' && secondsLeft !== undefined && (
-                <span role="status" style={{ fontSize: 13, lineHeight: '20px', textAlign: 'center' }}>
-                  {t('form.browser.running', { time: formatCountdown(secondsLeft) })}
+              {/* While a login runs the section header is replaced by the
+                  status row: a spinner, and the countdown beside it. The
+                  spinner is the thing that says "working" without reading;
+                  the number is the thing that says how long is left. */}
+              {phase === 'running' && (
+                <>
+                  {/* A ring of dots that grows from faint to solid as it sweeps,
+                      with the label held still in the middle and the countdown
+                      centred beneath it. The dots are sized and faded from
+                      `--i` in CSS, so the count here is the only place the
+                      ring's length is decided. */}
+                  <div className={DIAL_CLASS}>
+                    <div className={DIAL_RING_CLASS} aria-hidden>
+                      {Array.from({ length: DIAL_DOT_COUNT }, (_, i) => (
+                        <span
+                          key={i}
+                          className={DIAL_DOT_CLASS}
+                          style={{ '--i': i } as React.CSSProperties}
+                        />
+                      ))}
+                    </div>
+                    <span className={DIAL_LABEL_CLASS}>{t('form.browser.runningLabel')}</span>
+                  </div>
+                  <span
+                    role="status"
+                    style={{
+                      fontSize: 13,
+                      lineHeight: '20px',
+                      textAlign: 'center',
+                      // The digits change once a second, and in a proportional
+                      // face `1` is narrower than `8` — so the whole line would
+                      // twitch on every tick. Tabular figures give each digit
+                      // the same width, which is what `formatCountdown`'s note
+                      // means by applying them at the call site.
+                      fontVariantNumeric: 'tabular-nums',
+                      color: 'var(--dsw-alias-label-tertiary)',
+                    }}
+                  >
+                    {secondsLeft === undefined ? '' : formatCountdown(secondsLeft)}
+                  </span>
+                  {/* A line that drains as the window closes. Its width comes
+                      from the countdown rather than a CSS animation, so it can
+                      never disagree with the number above it. Omitted without a
+                      countdown: a bar that cannot know its fraction would be a
+                      decoration pretending to be information. */}
+                  {secondsLeft !== undefined && loginWindowSeconds !== undefined && (
+                    <span className={PROGRESS_TRACK_CLASS} aria-hidden>
+                      <span
+                        className={PROGRESS_CLASS}
+                        style={{
+                          width: `${String(Math.round((secondsLeft / loginWindowSeconds) * 100))}%`,
+                        }}
+                      />
+                    </span>
+                  )}
+                </>
+              )}
+              {phase !== 'running' && (
+                <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>
+                  {t('form.browser.section')}
                 </span>
               )}
               {phase === 'checking' && (
@@ -556,11 +640,10 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
                 <span role="status" style={notice}>{t('form.browser.unsupported')}</span>
               )}
 
-              {/* Natural width, like the AK/SK buttons below it and like this
-                  one before the card was merged. The row holds a single short
-                  label, so stretching it to the card's full width bought
-                  nothing and read as a mistake. */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {/* One button alone in the row, and it fills the row — the same
+                  edges the AK/SK pair below it spans, so the card reads as a
+                  stack of full-width controls rather than a ragged column. */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                 <button
                   type="button"
                   onClick={phase === 'running' ? onCancelLogin : onBrowserLogin}
@@ -642,7 +725,7 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
 
               {manualError !== undefined && <p style={notice}>{manualError}</p>}
 
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div style={{ display: 'flex', gap: 12 }}>
                 <button type="submit" disabled={submitDisabled}
                   style={buttonStyle(submitDisabled, 'primary')}>
                   {saving ? t('section.credentials.saving') : t('form.submit')}

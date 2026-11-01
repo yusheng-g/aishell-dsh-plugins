@@ -7,7 +7,7 @@
  *
  * ## Why the strip advances on its own
  *
- * The strip shows three of four cards, so a card is always off screen and a
+ * The strip shows three of five cards, so cards are always off screen and a
  * reader who never touches the arrows never learns it exists. Rotation is what
  * makes the set self-evident. The cost is that content moves without being
  * asked to, which is why every reason to stop is collected here rather than
