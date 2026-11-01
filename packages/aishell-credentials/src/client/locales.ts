@@ -49,9 +49,21 @@ export const zh = {
   // `m:ss` — see `formatCountdown` for why it is not spelled out.
   'form.browser.runningLabel': '登录中',
   'form.browser.notOpened': '若浏览器未自动打开，请',
-  'form.browser.copyLink': '手动复制链接到浏览器打开',
+  // A link, not a clipboard action. The old copy said "手动复制链接到浏览器打开"
+  // and put the URL on the clipboard; a real link is one click and hands the
+  // navigation to the browser, which is also why a popup blocker cannot refuse
+  // it — the person is following a link rather than having a window opened for
+  // them.
+  //
+  // Split into THREE keys because only the middle one is inside the anchor:
+  // the sentence reads "若浏览器未自动打开，请[点击此处]打开。" and the verb after
+  // the link is ordinary text. Putting it in the anchor would underline a word
+  // that is not itself the link, which reads as a mistake. The trailing
+  // punctuation is its own key for the same reason a literal would be wrong:
+  // a full stop is `。` in Chinese and `.` in English.
+  'form.browser.openHere': '点击此处',
+  'form.browser.openHereSuffix': '打开。',
   'form.browser.blocked': '浏览器拦截了新标签页，请允许弹出窗口后重试。',
-  'form.browser.copyFailed': '无法复制链接，请手动从浏览器地址栏重试。',
   'form.browser.failed': '浏览器登录未完成。',
   'form.browser.startFailed': '无法启动浏览器登录，请改用 AK/SK 或稍后重试。',
   'form.browser.expired': '登录超时，请重试。',
@@ -116,10 +128,15 @@ export const en = {
   'form.browser.unsupported': 'This environment does not support this method.',
   'form.browser.cancelLabel': 'Cancel sign-in',
   'form.browser.runningLabel': 'Signing in',
-  'form.browser.notOpened': 'If the browser did not open,',
-  'form.browser.copyLink': 'copy the link into your browser',
+  'form.browser.notOpened': 'If the browser did not open, ',
+  // Only `openHere` sits inside the anchor; the words after it are plain text.
+  // The leading space is part of the suffix and not of the JSX, because the
+  // separator between an anchor and following text is `nothing` in Chinese and
+  // `one space` in English — a space written in the JSX would show as a gap
+  // before the Chinese full stop.
+  'form.browser.openHere': 'click here',
+  'form.browser.openHereSuffix': ' to open it.',
   'form.browser.blocked': 'The browser blocked the new tab. Allow pop-ups for this page, then try again.',
-  'form.browser.copyFailed': 'Could not copy the link. Try again from the browser address bar.',
   'form.browser.failed': 'The browser sign-in did not complete.',
   'form.browser.startFailed': 'Could not start the browser sign-in. Use an AK/SK instead, or try again.',
   'form.browser.expired': 'The sign-in timed out. Try again.',

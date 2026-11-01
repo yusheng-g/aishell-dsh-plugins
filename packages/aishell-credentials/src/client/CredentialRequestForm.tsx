@@ -373,17 +373,6 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
     setBrowserError(undefined)
   }, [login])
 
-  /** Put the sign-in URL on the clipboard when the tab did not open. */
-  const onCopyLink = (): void => {
-    if (login === null || login === undefined) return
-    void navigator.clipboard.writeText(login.loginUrl).then(
-      () => { setBrowserError(undefined) },
-      // A denied clipboard — no permission, or an insecure origin — leaves the
-      // person with nothing, so say what happened rather than failing silently.
-      () => { setBrowserError(t('form.browser.copyFailed')) },
-    )
-  }
-
   const onSubmit = async (event: { preventDefault: () => void }): Promise<void> => {
     event.preventDefault()
     setSaving(true)
@@ -565,14 +554,18 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
              Both routes, side by side. */
           <>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>
-                {t('form.browser.section')}
-              </span>
+              {/* The section heading, shown in every state EXCEPT a login in
+                  flight — there the dial and its countdown take this slot, and
+                  the heading would sit above them saying nothing new. One
+                  conditional span rather than a static heading plus a second
+                  one for the other branch: two spans rendering the same key is
+                  how this appeared twice at once. */}
 
-              {/* While a login runs the section header is replaced by the
-                  status row: a spinner, and the countdown beside it. The
-                  spinner is the thing that says "working" without reading;
-                  the number is the thing that says how long is left. */}
+              {/* A ring of dots that grows from faint to solid as it sweeps,
+                  with the label held still in the middle and the countdown
+                  centred beneath it. The dots are sized and faded from
+                  `--i` in CSS, so the count here is the only place the
+                  ring's length is decided. */}
               {phase === 'running' && (
                 <>
                   {/* A ring of dots that grows from faint to solid as it sweeps,
@@ -654,24 +647,32 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
                 </button>
               </div>
 
-              {phase === 'running' && (
+              {phase === 'running' && login !== null && login !== undefined && (
                 <span style={{ fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' }}>
-                  {t('form.browser.notOpened')}{' '}
-                  <button
-                    type="button"
-                    onClick={onCopyLink}
+                  {/* No `{' '}` around the anchor. The space between a word and
+                      a following link is `none` in Chinese and `one` in
+                      English, so it lives at the ends of the dictionary
+                      strings rather than in the markup — a space written here
+                      would show as a gap before the Chinese full stop. */}
+                  {t('form.browser.notOpened')}
+                  {/* A real anchor, not a button dressed as a link. Following a
+                      link is the person's own navigation, so a popup blocker
+                      does not stand in its way — whereas `window.open` from a
+                      handler, which is what the copy fallback existed to work
+                      around, is exactly what a blocker refuses. `noopener` so
+                      the sign-in page gets no handle back to this one. */}
+                  <a
+                    href={login.loginUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     style={{
-                      border: 'none',
-                      background: 'none',
-                      padding: 0,
-                      font: 'inherit',
                       color: 'var(--dsw-alias-button-primary-fill)',
                       textDecoration: 'underline',
-                      cursor: 'pointer',
                     }}
                   >
-                    {t('form.browser.copyLink')}
-                  </button>
+                    {t('form.browser.openHere')}
+                  </a>
+                  {t('form.browser.openHereSuffix')}
                 </span>
               )}
 

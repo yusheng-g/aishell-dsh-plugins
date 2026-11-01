@@ -182,6 +182,10 @@ const { SandboxToolError } = await import('../src/errors.ts')
 let tools: Map<string, { execute: (args: unknown, exec: unknown) => Promise<unknown> }> = new Map()
 /** Files written through the stub filesystem. */
 let fsWrites: Array<{ path: string, text: string }> = []
+/** Every `fs.resolve` call, so a spec can see the cwd a tool anchored at. */
+let resolveCalls: Array<{ path: string, cwd: string | undefined }> = []
+/** The session directory the working-directory service reports; `null` = no service. */
+let sessionCwd: string | null = '/work/project'
 /** The registry the tools resolve through. */
 let registry: InstanceType<typeof SandboxRegistry>
 
@@ -191,6 +195,8 @@ beforeEach(() => {
   exitCode = 1
   hasFs = true
   fsWrites = []
+  resolveCalls = []
+  sessionCwd = '/work/project'
   recoverable = []
   handleIsGone = false
   bytesBody = undefined
@@ -212,7 +218,12 @@ beforeEach(() => {
   registry = new SandboxRegistry((metadata, signal) => client.findByMetadata(metadata, signal))
 
   const fs = {
-    resolve: async (path: string) => ({ displayPath: path }),
+    // Records the resolution options so a spec can assert the cwd the tool
+    // anchored at — the whole point of the working-directory fix.
+    resolve: async (path: string, opts?: { cwd?: string }) => {
+      resolveCalls.push({ path, cwd: opts?.cwd })
+      return { displayPath: path }
+    },
     processPath: (target: { displayPath: string }) => target.displayPath,
     writeText: async (target: { displayPath: string }, text: string) => {
       fsWrites.push({ path: target.displayPath, text })
@@ -235,6 +246,11 @@ beforeEach(() => {
     client,
     registry,
     resolveFs: () => (hasFs ? fs as never : undefined),
+    // The session's directory, as the real service would report it. `sessionCwd`
+    // is null when the spec wants the service absent.
+    resolveWorkingDirectory: () => (sessionCwd === null
+      ? undefined
+      : { ensure: async () => sessionCwd as string }),
   })
 })
 
@@ -524,6 +540,40 @@ describe('the filesystem tools', () => {
 
     expect(result).toMatchObject({ path: '/w/a.txt', localPath: 'a.txt', bytes: 9, encoding: 'text' })
     expect(fsWrites).toEqual([{ path: 'a.txt', text: 'file body' }])
+  })
+
+  it("anchors a relative destination at the session's working directory", async () => {
+    // Not at the host process's launch directory, which is what the backend
+    // falls back to when no `cwd` is given. The session directory is the one
+    // the person chose, and every other filesystem tool anchors there.
+    await withSandbox()
+    bytesBody = new TextEncoder().encode('file body')
+    sessionCwd = '/work/some-project'
+
+    await tools.get('aishell__sandbox_files_download')!.execute(
+      { path: '/w/a.txt', localPath: 'out/a.txt' },
+      exec(),
+    )
+
+    expect(resolveCalls).toEqual([{ path: 'out/a.txt', cwd: '/work/some-project' }])
+  })
+
+  it('passes no cwd when there is no working-directory service', async () => {
+    // A deployment without the service is not an error: the backend's own
+    // default is used, exactly as before this fix. Losing the anchor is a
+    // degradation, not a refusal to write.
+    await withSandbox()
+    bytesBody = new TextEncoder().encode('file body')
+    sessionCwd = null
+
+    const result = await tools.get('aishell__sandbox_files_download')!.execute(
+      { path: '/w/a.txt', localPath: 'a.txt' },
+      exec(),
+    )
+
+    expect(result).toMatchObject({ encoding: 'text' })
+    expect(resolveCalls).toEqual([{ path: 'a.txt', cwd: undefined }])
+    expect(fsWrites).toHaveLength(1)
   })
 
   it('returns base64 instead of writing a binary file it cannot store', async () => {

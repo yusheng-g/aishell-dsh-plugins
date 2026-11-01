@@ -46,7 +46,7 @@ import { SandboxClient } from './client.ts'
 import { openCredentialStore, readCredentials } from './credentials.ts'
 import { SandboxKeySource } from './sandbox-key.ts'
 import { SandboxRegistry } from './sandbox-registry.ts'
-import { registerSandboxTools } from './tools.ts'
+import { registerSandboxTools, type SessionDirectories } from './tools.ts'
 import { registerSandboxGuidance } from './prompt.ts'
 
 /** The provisioning service the API key is fetched from. */
@@ -128,6 +128,17 @@ export function apply(ctx: Context, config: Config): void {
     client,
     registry,
     resolveFs: () => ctx.get('fs'),
+    // Read at call time like `fs`, and optional like it: without this service a
+    // relative `localPath` falls back to the backend's own default rather than
+    // the tool refusing to write.
+    //
+    // One cast, at the single boundary that knows the concrete service. The
+    // tool modules declare the one method they use (`SessionDirectories`) so
+    // that importing the framework type — and the differently-pinned
+    // `schemastery` copy it drags in — stays out of what this package compiles
+    // and publishes. The lookup is also not in the typings when the service is
+    // not mounted, hence the `| undefined` on the declared return.
+    resolveWorkingDirectory: () => ctx.get('workingDirectory') as SessionDirectories | undefined,
   })
   ctx.effect(() => () => { for (const dispose of disposers) dispose() }, 'aishell-e2b: tools')
 

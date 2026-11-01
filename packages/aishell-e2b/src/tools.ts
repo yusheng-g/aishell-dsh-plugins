@@ -45,6 +45,14 @@ export interface ToolDeps {
   readonly registry: SandboxRegistry
   /** The filesystem the local workspace is reached through, when one is mounted. */
   readonly resolveFs: () => Context['fs'] | undefined
+  /**
+   * The session working-directory service, when one is mounted.
+   *
+   * A thunk like {@link resolveFs}, and optional for the same reason: a
+   * deployment without it loses one behaviour (where a relative destination
+   * lands) rather than failing to mount.
+   */
+  readonly resolveWorkingDirectory: () => SessionDirectories | undefined
 }
 
 /**
@@ -147,6 +155,60 @@ function stringMap(value: Record<string, unknown>, field: string): Record<string
 /** The session id a tool call runs under, from its execution context. */
 function sessionOf(exec: { agent?: { session?: { id?: string } } }): string | undefined {
   return exec.agent?.session?.id
+}
+
+/**
+ * The working-directory service, as this plugin needs it.
+ *
+ * Structural rather than imported, for the same reason {@link sessionOf} is:
+ * importing `@deepseek-ai/dsh-working-directory` for the type would add a
+ * framework dependency whose own `schemastery` pin differs from this package's,
+ * and the resulting duplicate copy leaks into the emitted `.d.ts` through a
+ * `.pnpm/…` path nobody installing this package has. One method is all that is
+ * used, so one method is all that is declared.
+ */
+export interface SessionDirectories {
+  /**
+   * The session's effective absolute directory, validated.
+   *
+   * @param agent - the agent owning the session.
+   * @param signal - cancellation for the filesystem inspection.
+   */
+  readonly ensure: (agent: object, signal?: AbortSignal) => Promise<string>
+}
+
+/**
+ * Path-resolution options for a call, anchored at the session's directory.
+ *
+ * Without this a relative path resolves against the filesystem backend's own
+ * default — `process.cwd()`, the directory the host was launched from — which
+ * has nothing to do with the working directory the person picked for this
+ * session. Every other filesystem tool in the product anchors at the session,
+ * so a relative `localPath` means the same thing here as it does in a shell
+ * running in that session.
+ *
+ * `ensure` rather than `get`: it returns an absolute directory and validates
+ * that it still exists, restoring the original project when it has been
+ * removed. `get` is cheaper but is a pure read, so a deleted directory would be
+ * handed back and every write under it would fail.
+ *
+ * Both the service and the agent are optional, and their absence is not an
+ * error: a call outside an agent, or a deployment without the service, falls
+ * back to the backend's own default rather than refusing to write.
+ *
+ * @param deps - the tool dependencies, for the working-directory service.
+ * @param exec - the call, for its owning agent and cancellation.
+ */
+async function sessionResolveOptions(
+  deps: ToolDeps,
+  exec: { agent?: object, signal: AbortSignal },
+): Promise<{ cwd?: string, signal: AbortSignal }> {
+  const service = deps.resolveWorkingDirectory()
+  const agent = exec.agent
+  const cwd = service === undefined || agent === undefined
+    ? undefined
+    : await service.ensure(agent, exec.signal)
+  return { ...cwd === undefined ? {} : { cwd }, signal: exec.signal }
 }
 
 /**
@@ -735,8 +797,9 @@ function downloadFileTool(deps: ToolDeps, ctx: Context): ToolDefinition {
         type: 'string',
         required: true,
         description:
-          'Destination path in the local workspace. Ignored for a binary file, which '
-          + 'cannot be written there.',
+          "Destination in the local workspace. A relative path resolves against the session's "
+          + 'working directory, and missing parent directories are created. Ignored for a '
+          + 'binary file, which cannot be written there.',
       },
     },
     output: {
@@ -792,7 +855,11 @@ function downloadFileTool(deps: ToolDeps, ctx: Context): ToolDefinition {
         }
 
         const text = Buffer.from(bytes).toString('utf8')
-        const target = await fs.resolve(input.localPath, { signal: exec.signal })
+        const target = await fs.resolve(input.localPath, await sessionResolveOptions(deps, exec))
+        // Missing parents are created: `writeText` publishes through an atomic
+        // write that makes its destination directory first, so a nested
+        // `localPath` does not need its parent to exist. That is what makes the
+        // parameter a destination rather than a place the caller prepares.
         await fs.writeText(target, text, undefined, exec.signal)
         return {
           path: input.path,
