@@ -331,6 +331,17 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
     // someone to go change a browser setting when the card already carries a
     // link that works is a dead end, and a worse one than saying nothing.
     const tab = openLoginWindow()
+    if (tab === undefined) {
+      // A refused popup is not an error — the running state carries a working
+      // link — but it is not nothing either, and staying silent about it is
+      // what made this look like the button was dead. Recorded so a person can
+      // tell "the tab was refused" from "the login failed", and so the reason
+      // reaches a console when one is watching.
+      console.warn(
+        '[aishell-credentials] window.open returned null for the sign-in tab. '
+        + 'The login continues; the link on the card is the way in.',
+      )
+    }
 
     setPhase('starting')
     const handle = await props.startBrowserLogin()

@@ -310,15 +310,28 @@ export interface LoginWindow {
 /**
  * Open a blank tab, subject to the current user gesture.
  *
- * `undefined` means a blocker refused the open — an ordinary outcome, not a
- * failure. The caller keeps going either way: the running state's 「点击此处打开」
- * is a real link, and a link the person chooses to follow is not something a
- * blocker refuses. So a refused popup costs the automatic tab and nothing else.
+ * `undefined` means the browser gave back no window — a blocker, a popup
+ * policy, an extension, or a runtime that does not implement `window.open` at
+ * all. The card cannot tell these apart from the return value, which is why the
+ * outcome is treated as ordinary rather than as a diagnosis: the running state's
+ * 「点击此处打开」 is a real link, and a link the person chooses to follow is not
+ * something a blocker refuses. A missing tab costs the automatic open and
+ * nothing else.
  *
- * @returns the handle, or `undefined` when a blocker refused.
+ * ## `about:blank`, and why it is spelled out
+ *
+ * The window is opened on `about:blank` rather than on an empty string. An
+ * empty URL reads as "no document" in some implementations, where the window is
+ * refused outright or left in a state the later navigation cannot use. The
+ * shell's own sign-in popup opens `about:blank` for the same reason.
+ *
+ * @returns the handle, or `undefined` when no window was created.
  */
 export function openLoginWindow(): LoginWindow | undefined {
-  const opened = window.open('', '_blank')
+  // `about:blank`, not an empty string. An empty URL means "no document" to
+  // some implementations, and the window is refused or left unusable; the
+  // shell's own sign-in popup opens `about:blank` for the same reason.
+  const opened = window.open('about:blank', '_blank')
   if (opened === null) return undefined
   try {
     opened.opener = null
@@ -329,10 +342,13 @@ export function openLoginWindow(): LoginWindow | undefined {
   return {
     navigate: (url: string) => {
       try {
-        opened.location.href = url
+        // `replace`, not `href =`: the blank tab is a staging document, and a
+        // history entry pointing at it serves nobody. The shell's sign-in popup
+        // uses `replace` for the same reason.
+        opened.location.replace(url)
       } catch {
-        // A window that closed itself cannot be navigated; the caller shows
-        // the copy-link fallback.
+        // A window that closed itself cannot be navigated; the running state's
+        // 「点击此处打开」 link is the fallback.
       }
     },
     close: () => {
