@@ -28,6 +28,13 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 // Type-only: pulls the Conversation slot contracts ('conversation.composer.dock'
 // and 'conversation.input.dock').
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+// Type-only: pulls the ctx.uiWorkspace merge, for navigating to a conversation
+// that already has the form on screen.
+import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
+// Type-only: the branded Session identity `openSession` takes. Same cast
+// rationale as `./CredentialFormInteraction.ts` — the value IS a session id,
+// but the brand can only be applied at the boundary.
+import type { SessionId } from '@deepseek-ai/dsh-session'
 // Type-only: pulls the ctx.uiSession merge (the pending-interaction registry the
 // composer chain selects from) and its SessionPendingInteractionMap.
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
@@ -168,7 +175,7 @@ async function readPrefill(): Promise<CredentialPrefill> {
 }
 
 /** Required services. */
-export const inject = ['slots', 'locale', 'configForms', 'uiSession']
+export const inject = ['slots', 'locale', 'configForms', 'uiSession', 'uiWorkspace']
 
 export function apply(ctx: ClientContext): void {
   // Register the `aishell` locale namespace so the chips and the form get a
@@ -224,9 +231,21 @@ export function apply(ctx: ClientContext): void {
   // decision lives in `CredentialFormVisibility`, which is unit-tested: a
   // missed withdrawal leaves the form on screen with nothing throwing.
   const publishCredentialForm = ctx.uiSession.registerPendingInteraction(() => 0)
-  const visibility = createCredentialFormVisibility(
-    (interaction) => publishCredentialForm(interaction, () => Promise.resolve()),
-  )
+  const visibility = createCredentialFormVisibility({
+    publish: (interaction) => publishCredentialForm(interaction, () => Promise.resolve()),
+    // The same navigation the sidebar performs when a conversation is clicked,
+    // so a chip press in the wrong conversation lands on the card exactly as
+    // choosing that conversation would.
+    revealSession: (sessionId) => { ctx.uiWorkspace.openSession(sessionId as SessionId) },
+    // Read back from the framework rather than trusting the machine's own
+    // record, which only an explicit `close()` clears. `sessionStatus` is the
+    // live fact — the highest-precedence interaction actually in front of each
+    // conversation's composer — so this is what tells a stale record apart from
+    // a card that is really there.
+    isStillPending: (interaction) =>
+      ctx.uiSession.sessionStatus.getSnapshot().get(interaction.sessionId as SessionId)?.pendingInteraction
+      === interaction,
+  })
 
   // Host-initiated opens. `aishell__auth` writes a request into this entry's
   // config when it finds no usable credential; the document is the only channel

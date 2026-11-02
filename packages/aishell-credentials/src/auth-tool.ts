@@ -90,6 +90,12 @@ export interface AuthToolDeps {
    *
    * `undefined` when there is no session to render the form in, which is the
    * case a call running outside an agent hits.
+   *
+   * Throws {@link CredentialFormBusy} when ANOTHER conversation already has a
+   * form open. Callers in the same conversation still share one form; a second
+   * conversation cannot, because the form renders inside the first one — a
+   * caller there would wait for a person who is looking at a different
+   * conversation.
    */
   readonly requestForm: (sessionId: string) => Promise<FormOutcome> | undefined
   /**
@@ -249,6 +255,11 @@ async function runAuth(
     // Each pass blocks until a person answers, and the next cannot begin
     // before this one ends — two rounds in flight would put two forms in front
     // of one person and settle the wrong one. Sequential by construction.
+    //
+    // `CredentialFormBusy` propagates rather than being caught: the form is
+    // open in a different conversation, so there is nothing to wait for here
+    // and no later round would find it any clearer. Letting it out of the loop
+    // is what makes the tool fail at once with an actionable message.
     const pending = deps.requestForm(sessionId)
     if (pending === undefined) break
     let outcome: FormOutcome | { readonly kind: 'aborted' }
@@ -319,6 +330,46 @@ class CredentialEntryCancelled extends Error {
       '用户取消了认证流程。 / The user cancelled the authentication flow.',
     )
     this.name = 'CredentialEntryCancelled'
+  }
+}
+
+/**
+ * Another conversation already has the credential form open.
+ *
+ * ## Why this is a refusal and not a queue
+ *
+ * The form renders inside ONE conversation. A call in a different conversation
+ * that waited on it would be waiting for a person looking at somewhere else —
+ * they would see no form, and the call would hang until the turn was stopped.
+ * Queueing would fix the display but not the wait: the second caller would sit
+ * until the first was answered, which may never happen because nobody is
+ * looking at the first one either.
+ *
+ * ## Why no timeout
+ *
+ * The obvious alternative — give the first request a deadline and release it —
+ * was rejected. There is no honest number: a person fetching a key from the
+ * console can legitimately take ten minutes, and cutting them off mid-typing is
+ * worse than making a second conversation retry. The first request does get
+ * released, just by a definite event rather than a clock: stopping the turn, or
+ * answering the form.
+ *
+ * ## The instruction is part of the message
+ *
+ * Unlike {@link CredentialEntryCancelled}, this one DOES say what to do next.
+ * That is the difference between them: a cancel is a decision the person made
+ * and the model must not talk them out of, while a busy form is a transient
+ * state with an obvious next move. Saying it here saves a round trip and keeps
+ * a model from inventing a retry loop of its own.
+ */
+export class CredentialFormBusy extends Error {
+  constructor() {
+    super(
+      '另一个会话已经打开了凭据表单。 / Another conversation already has the '
+      + 'credential form open. Ask the user to finish or cancel it there, then '
+      + 'call auth again.',
+    )
+    this.name = 'CredentialFormBusy'
   }
 }
 

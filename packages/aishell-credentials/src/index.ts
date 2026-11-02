@@ -36,7 +36,7 @@ import {
   writeHuaweiCloud,
 } from '@huaweidevtools/aishell-dsh-credentials-store/accounts'
 import { verifyCredentials as verifyHuaweiCredentials } from '@huaweidevtools/aishell-dsh-credentials-store/verify'
-import { registerAuthTool } from './auth-tool.ts'
+import { CredentialFormBusy, registerAuthTool } from './auth-tool.ts'
 import { FORM_REQUEST_FIELD, formRequest, type FormOutcome, type PendingFormRequest } from './form-request.ts'
 import { encodeOutcome, LOGIN_OUTCOME_FIELD } from './login-status.ts'
 import { createLoginFlow } from './out-of-band/flow.ts'
@@ -812,12 +812,34 @@ export function apply(ctx: Context, config: Config): void {
         // waiting for an answer that cannot come.
         return undefined
       }
-      // Join the form already up rather than replacing it. Two calls blocked on
-      // credentials are waiting for the same person to fill the same form; a
-      // second one that superseded the first would settle it as `cancelled` and
-      // tell that model the user had refused, which the user never did. The
-      // same reasoning `SandboxKeySource` uses for concurrent key creates.
-      if (pendingForm !== undefined) return pendingForm.outcome
+      // One request at a time, and two outcomes depending on who is asking.
+      //
+      // SAME conversation: join it. Two calls blocked on credentials in one
+      // session are waiting for the same person to fill the same form; a second
+      // that superseded the first would settle it `cancelled` and tell that
+      // model the user had refused, which the user never did. Same reasoning
+      // `SandboxKeySource` uses for concurrent key creates.
+      //
+      // DIFFERENT conversation: refuse. The request document holds ONE request,
+      // so writing a second overwrites the first — the form in that
+      // conversation would vanish with nobody having answered it, and its caller
+      // would wait for a request no longer on screen. `CredentialFormBusy` says
+      // so at once instead.
+      //
+      // The refusal is about the DOCUMENT, not about the person being unable to
+      // find the form: a chip press navigates to whichever conversation owns the
+      // open card (see `client/credential-form-visibility.ts`), so the person
+      // has a way to it. What they cannot do is have two `auth` calls waiting
+      // from two conversations at once.
+      //
+      // No timeout, deliberately. A person fetching a key can legitimately take
+      // minutes, so any deadline would be a guess, and the request is released
+      // by a definite event instead: the turn being stopped, or the form being
+      // answered. See `CredentialFormBusy`.
+      if (pendingForm !== undefined) {
+        if (pendingForm.request.sessionId === sessionId) return pendingForm.outcome
+        throw new CredentialFormBusy()
+      }
       const pending = formRequest(sessionId)
       pendingForm = pending
       void ctx.settings.mutate(ns, [

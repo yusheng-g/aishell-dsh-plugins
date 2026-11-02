@@ -310,6 +310,11 @@ export interface LoginWindow {
 /**
  * Open a blank tab, subject to the current user gesture.
  *
+ * `undefined` means a blocker refused the open — an ordinary outcome, not a
+ * failure. The caller keeps going either way: the running state's 「点击此处打开」
+ * is a real link, and a link the person chooses to follow is not something a
+ * blocker refuses. So a refused popup costs the automatic tab and nothing else.
+ *
  * @returns the handle, or `undefined` when a blocker refused.
  */
 export function openLoginWindow(): LoginWindow | undefined {

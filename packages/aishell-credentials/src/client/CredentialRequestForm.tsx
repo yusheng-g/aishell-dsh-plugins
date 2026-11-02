@@ -324,30 +324,32 @@ export function CredentialRequestForm(props: CredentialRequestFormProps): ReactN
     // survive an `await`. The login URL cannot exist yet — the host has not
     // bound the port it names — so the tab is opened blank and pointed at it a
     // moment later. Fetching the URL first is what a blocker would refuse.
+    //
+    // `undefined` here is a refused popup, and it is NOT an error. The running
+    // state always offers 「点击此处打开」, which is a real link: following it is
+    // the person's own navigation, so a blocker has no say in it. Telling
+    // someone to go change a browser setting when the card already carries a
+    // link that works is a dead end, and a worse one than saying nothing.
     const tab = openLoginWindow()
-    if (tab === undefined) {
-      setBrowserError(t('form.browser.blocked'))
-      return
-    }
 
     setPhase('starting')
     const handle = await props.startBrowserLogin()
     if (!mounted.current) {
       // The card closed while the host was binding. The handle is the only
       // thing that can release that port, and nothing else holds a reference.
-      tab.close()
+      tab?.close()
       handle?.cancel()
       return
     }
     if (handle === undefined) {
       // The host could not bind or reach the service. Close the blank tab so
       // the person is not left with one, and return to a pressable button.
-      tab.close()
+      tab?.close()
       setPhase('ready')
       setBrowserError(t('form.browser.startFailed'))
       return
     }
-    tab.navigate(handle.loginUrl)
+    tab?.navigate(handle.loginUrl)
     setLogin(handle)
     setPhase('running')
     // A service that reports no window leaves both unset: there is nothing to

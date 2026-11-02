@@ -40,15 +40,43 @@ import { credentialFormInteraction, type CredentialFormInteraction } from './Cre
 /** Publishes one interaction and returns the function that withdraws it. */
 export type PublishInteraction = (interaction: CredentialFormInteraction) => () => void
 
+/** Select one conversation as the visible one. */
+export type RevealSession = (sessionId: string) => void
+
+/**
+ * Whether the framework still has this interaction in front of a composer.
+ *
+ * The machine's own `open` variable is not authority for that. It is set when
+ * the interaction is published and cleared only by an explicit `close()`, while
+ * the card can leave the screen by paths that never call one — a workspace
+ * switch, a re-render that unmounts the chain. Reading the registry back is
+ * what keeps a stale record from sending someone to a conversation with no form
+ * on it.
+ *
+ * @param interaction - the interaction this machine last published.
+ */
+export type IsStillPending = (interaction: CredentialFormInteraction) => boolean
+
 /** Opens and closes the form on the composer's pending interaction. */
 export interface CredentialFormVisibility {
   /**
-   * Open the form for one session.
+   * Open the form for one session, or show the session that already has it.
    *
-   * A no-op while it is already up: the person is looking at it, and a new
-   * interaction would remount the component and throw away what they typed.
+   * Three cases, and the third is why this is not just "publish if absent":
    *
-   * @param sessionId - the conversation the form renders in.
+   *   - Nothing open — publish, and the form appears here.
+   *   - Open in THIS conversation — no-op. The person is looking at it, and a
+   *     second interaction would carry a new key, so the framework would remount
+   *     the component and throw away the half-typed AK/SK.
+   *   - Open in a DIFFERENT conversation — navigate there instead. The card is
+   *     already on screen over there, and the form is a single process-wide
+   *     thing (one login at a time, one credential store), so publishing a
+   *     second card would give two conversations a live form over one store.
+   *     Moving the person to the card they already have is the honest answer,
+   *     and it is also what makes the chip work after a conversation switch:
+   *     refusing used to leave every later click doing nothing until a reload.
+   *
+   * @param sessionId - the conversation the person is acting in.
    */
   readonly open: (sessionId: string) => void
   /** Withdraw the open form, if any, restoring the ordinary composer. */
@@ -59,14 +87,34 @@ export interface CredentialFormVisibility {
   readonly dispose: () => void
 }
 
+/** How the visibility state machine reaches the rest of the product. */
+export interface CredentialFormVisibilityDeps {
+  /** How to put an interaction in front of the composer. */
+  readonly publish: PublishInteraction
+  /**
+   * How to select another conversation, as the sidebar does.
+   *
+   * Injected rather than imported so the decision can be tested without a UI,
+   * and so this module stays free of framework navigation types.
+   */
+  readonly revealSession: RevealSession
+  /**
+   * How to ask whether a published interaction is still on screen.
+   *
+   * See {@link IsStillPending} for why the machine cannot answer this itself.
+   */
+  readonly isStillPending: IsStillPending
+}
+
 /**
  * Build the visibility state machine.
  *
- * @param publish - how to put an interaction in front of the composer.
+ * @param deps - publishing and navigation.
  */
 export function createCredentialFormVisibility(
-  publish: PublishInteraction,
+  deps: CredentialFormVisibilityDeps,
 ): CredentialFormVisibility {
+  const { publish, revealSession, isStillPending } = deps
   let open: CredentialFormInteraction | undefined
   let withdraw: (() => void) | undefined
 
@@ -80,7 +128,19 @@ export function createCredentialFormVisibility(
     current: () => open,
 
     open: (sessionId) => {
-      if (open !== undefined) return
+      if (open !== undefined && isStillPending(open)) {
+        // Genuinely on screen — either here, where republishing would remount
+        // and discard what was typed, or in another conversation, where the
+        // person needs to be shown the card rather than given a second one over
+        // the same single credential store.
+        if (open.sessionId !== sessionId) revealSession(open.sessionId)
+        return
+      }
+      // The remembered interaction is gone from the registry: the card left the
+      // screen without an explicit close. Drop the stale record and its
+      // withdrawal before publishing, or the record would keep answering for a
+      // form that is no longer anywhere.
+      if (open !== undefined) clear()
       const interaction = credentialFormInteraction(sessionId)
       open = interaction
       withdraw = publish(interaction)

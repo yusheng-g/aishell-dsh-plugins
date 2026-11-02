@@ -63,7 +63,6 @@ export const zh = {
   // a full stop is `。` in Chinese and `.` in English.
   'form.browser.openHere': '点击此处',
   'form.browser.openHereSuffix': '打开。',
-  'form.browser.blocked': '浏览器拦截了新标签页，请允许弹出窗口后重试。',
   'form.browser.failed': '浏览器登录未完成。',
   'form.browser.startFailed': '无法启动浏览器登录，请改用 AK/SK 或稍后重试。',
   'form.browser.expired': '登录超时，请重试。',
@@ -136,7 +135,6 @@ export const en = {
   // before the Chinese full stop.
   'form.browser.openHere': 'click here',
   'form.browser.openHereSuffix': ' to open it.',
-  'form.browser.blocked': 'The browser blocked the new tab. Allow pop-ups for this page, then try again.',
   'form.browser.failed': 'The browser sign-in did not complete.',
   'form.browser.startFailed': 'Could not start the browser sign-in. Use an AK/SK instead, or try again.',
   'form.browser.expired': 'The sign-in timed out. Try again.',
