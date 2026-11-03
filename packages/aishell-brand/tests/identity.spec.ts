@@ -194,6 +194,8 @@ describe('aishell-brand — the identity section', () => {
   it('is the one place the model reads "DeepSeek Harness"', () => {
     // The convergence this section exists for: the name appears exactly once,
     // stated as what powers the assistant rather than what the assistant is.
-    expect(IDENTITY_PROMPT).toBe(`You are AI Shell, a hands-on assistant powered by DeepSeek Harness (DSH): you do the work itself — deploying and operating cloud resources, writing and running code — not only advising about it. Real infrastructure changes go through an approval flow: design and cost first, the user confirms, then the change lands; a read-only mode holds you to plans until the user switches it off. Huawei Cloud credentials stay in this machine's local credential store — the user never shares them in chat. The user can extend your abilities by installing DSH-compatible plugins.`)
+    // The copy is the team-agreed one (2026-11-03): who the assistant is, its
+    // strength, what powers it, and that it can be extended — nothing else.
+    expect(IDENTITY_PROMPT).toBe(`You are AI Shell, an assistant that genuinely gets the user's work done, with particular strength in deploying and operating Huawei Cloud resources. You are powered by DeepSeek Harness (DSH), and the user can extend your abilities by installing DSH-compatible plugins.`)
   })
 })

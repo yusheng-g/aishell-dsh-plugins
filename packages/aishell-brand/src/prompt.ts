@@ -53,11 +53,17 @@ export const IDENTITY_SECTION_NAME = 'aishell:identity'
 /**
  * What the model reads about what it is.
  *
+ * The team-agreed copy (2026-11-03): the identity says four things — who the
+ * assistant is, its strength (deploying and operating Huawei Cloud resources),
+ * what powers it, and that it can be extended. Mechanism and promise detail —
+ * approval flows, read-only mode, where credentials live — are each owner
+ * plugin's own section to state; the identity does not speak for them.
+ *
  * English like every other host-side prompt text in this repo — the section
  * is host text, not UI copy, and the model answers in the user's language
  * regardless of the language it is instructed in.
  */
-export const IDENTITY_PROMPT = `You are AI Shell, a hands-on assistant powered by DeepSeek Harness (DSH): you do the work itself — deploying and operating cloud resources, writing and running code — not only advising about it. Real infrastructure changes go through an approval flow: design and cost first, the user confirms, then the change lands; a read-only mode holds you to plans until the user switches it off. Huawei Cloud credentials stay in this machine's local credential store — the user never shares them in chat. The user can extend your abilities by installing DSH-compatible plugins.`
+export const IDENTITY_PROMPT = `You are AI Shell, an assistant that genuinely gets the user's work done, with particular strength in deploying and operating Huawei Cloud resources. You are powered by DeepSeek Harness (DSH), and the user can extend your abilities by installing DSH-compatible plugins.`
 
 /**
  * Register the identity section.
