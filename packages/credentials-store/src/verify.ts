@@ -1,18 +1,14 @@
 /**
  * Huawei Cloud IAM credential verification — one implementation, shared.
  *
- * ## Why it moved here
+ * ## Why one implementation
  *
- * Two packages verified credentials independently: `aishell-credentials`' Host
- * route, with `GET /v3/auth/domains` (it only wanted the account name), and
- * the copied ops tool `auth`, with `GET /v3/projects` (it also wanted the
- * account id and the project list). Same question — "are these credentials
- * valid?" — two endpoints, two error-message vocabularies, two chances to
- * disagree about what a 403 means.
- *
- * This module is the one answer. It is storage-adjacent rather than
- * credential-form-specific, so it lives with the store and the signer, and
- * every caller gets the same verdict in the same shape.
+ * Several packages need to answer "are these credentials valid?": the
+ * credential form before it saves, and any tool about to sign with them. Each
+ * answer has to agree with every other, or a credential passes one check and
+ * fails the next with a message that points at the wrong thing. One
+ * implementation, shaped for storage rather than for the form, gives every
+ * caller the same verdict in the same shape.
  *
  * ## Why `/v3/projects` is the endpoint
  *
@@ -109,6 +105,11 @@ export interface VerifyOptions {
 
 /** Default per-request timeout; IAM answers in well under a second when healthy. */
 const DEFAULT_TIMEOUT_MS = 15_000
+
+/** Narrow a possibly-absent value for `filter`. */
+function defined<T>(value: T | undefined): value is T {
+  return value !== undefined
+}
 
 /** IAM hostname for a region (regional replica of a global service). */
 function iamUrl(region: string): string {
@@ -208,6 +209,24 @@ export async function verifyCredentials(
   const accountId = first.domainId
   if (accountId === undefined) {
     return { ok: false, status, message: 'Huawei Cloud IAM returned no domain_id, so the account is unknown.' }
+  }
+
+  // Every project carries the domain it belongs to, and they must agree: one
+  // Set of credentials is one account. A body mixing two would mean an
+  // aggregating proxy or a partial failover answered, and taking `first` then
+  // would silently report an account chosen by response order. The projects
+  // would also be unusable — `project_id` values from two accounts cannot be
+  // mixed in one deployment — so this is a failure, not a warning.
+  const domains = new Set(parsedProjects.map(project => project.domainId).filter(defined))
+  if (domains.size > 1) {
+    return {
+      ok: false,
+      status,
+      message:
+        'Huawei Cloud IAM returned projects belonging to more than one account '
+        + `(${[...domains].join(', ')}). These credentials cannot be used together; `
+        + 'sign in with an account-scoped AK/SK.',
+    }
   }
 
   const name = await readAccountName(base, accountId, credentials, options) ?? accountId

@@ -2,13 +2,18 @@
  * Translate OpenAI-compatible SSE payloads into harness {@link StreamChunk}s.
  *
  * One stateful block per content, reasoning, or tool-call index. Finish reason
- * and usage are deferred until `[DONE]`, covering both finish-attached and
- * trailing usage-only shapes.
+ * and usage are deferred until `[DONE]`, which covers both shapes a
+ * compatible endpoint produces: usage attached to the finish chunk, and usage
+ * in a trailing chunk of its own.
+ *
+ * A stream that settles without producing any block is a failure rather than
+ * an empty turn — see the note on the check before the blocks close.
  *
  * @module @huaweidevtools/aishell-dsh-llm/translate
  */
 
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { FinishReason, StreamChunk, TokenUsage, ToolCallId, ContentBlock } from '@deepseek-ai/dsh-llm'
 import { DONE } from './sse.ts'
 import type { WireChunk } from './types.ts'
@@ -171,6 +176,20 @@ export async function* translate(payloads: AsyncIterable<string>): AsyncGenerato
     ...(reasoningBlock !== undefined ? [reasoningBlock] : []),
     ...toolBlocks.values(),
   ].sort((a, b) => a.index - b.index)
+
+  // A stream that settled cleanly but produced no block is not a model
+  // choosing silence — it is the gateway answering with nothing, which happens
+  // when it drops the upstream connection mid-turn or a proxy replaces the
+  // body. Reporting it as `finish: stop` hands the caller an empty turn it has
+  // no reason to question; naming it is what lets the retry path see it.
+  //
+  // Scoped to a clean finish: a `max-tokens` or error reason with no content
+  // is already diagnosed by that reason, and overriding it here would replace
+  // a specific failure with a vaguer one.
+  if (allBlocks.length === 0 && (pendingFinish === undefined || pendingFinish.kind === 'stop')) {
+    throw new LlmError('aishell-llm: gateway returned a stream with no content', 'EMPTY_RESPONSE')
+  }
+
   for (const block of allBlocks) {
     yield { type: 'block-end', index: block.index, block: closeBlock(block) }
   }

@@ -64,13 +64,12 @@ export type SuggestionIcon = 'cloud' | 'deploy' | 'architecture' | 'cost' | 'sec
  *
  * ## Why each card carries its own hue
  *
- * The first version drew every icon in one accent, on the reasoning that five
- * hues beside the brand mark would read as noise. That was a guess, and the
- * shell contradicts it: `FileTypeIcon` gives every item in a row its own hue
- * (`code` blue, `excel` green, `folder` amber, `image` violet), which is the
- * same situation — a row of small glyphs read at a glance — and it chooses
- * per-item colour. Colour is what makes such a row scannable rather than a
- * wall of identical tiles.
+ * A row of small glyphs is read at a glance, and one accent across all of them
+ * makes it a wall of identical tiles. The shell answers this exact situation
+ * per item: `FileTypeIcon` gives every entry in a row its own hue (`code` blue,
+ * `excel` green, `folder` amber, `image` violet). Colour is what makes such a
+ * row scannable, and five hues beside the brand mark do not read as noise
+ * because each one belongs to a card rather than competing with the others.
  *
  * ## These are STATIC tokens, not the semantic ones
  *

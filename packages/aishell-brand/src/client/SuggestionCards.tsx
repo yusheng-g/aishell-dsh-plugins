@@ -36,25 +36,25 @@
  *
  * ## Why it does not look like the input card
  *
- * The first version read as a second input box, and the reason was measurable
- * rather than a matter of taste. Both surfaces were built from the same two
- * ingredients the shell reserves for a composer:
+ * A card that wears a composer's materials reads as a second input box, and the
+ * two materials that do it are identifiable rather than a matter of taste:
  *
- *   - the same neutral one step apart — the card was `bg-module-platform`
- *     (`#353638` in dark) and the composer `specific-input-major` (`#2c2c2e`),
- *     both rungs of one ramp, so the two read as siblings;
- *   - the same box-shadow token. `--dsw-elevation-soft` expands to
- *     `var(--dsw-elevation-stroke), …`, and that stroke is a
- *     `0 0 0 .5px` ring — so "no border" had not removed the outline at all,
- *     it had only moved it into the shadow. Both surfaces carry a hairline.
+ *   - **the composer's neutral.** `bg-module-platform` (`#353638` in dark) and
+ *     `specific-input-major` (`#2c2c2e`) are rungs of one ramp, so a surface
+ *     painted with either reads as a sibling of the other;
+ *   - **the composer's shadow token.** `--dsw-elevation-soft` expands to
+ *     `var(--dsw-elevation-stroke), …`, and that stroke is a `0 0 0 .5px` ring
+ *     — so "no border" does not remove the outline, it only moves it into the
+ *     shadow. A surface carrying this token has a hairline whether or not the
+ *     CSS declares one.
  *
- * The fix is to use the shell's vocabulary for a CHOICE rather than for a
- * FIELD. Every pickable surface in the product — the option list in the
- * question card (`border-radius: var(--dsw-radius-md)`, `background: 0 0`),
- * the command and trigger lists, the portalled menu — draws itself the same
- * way: a transparent ground, a `radius-md` corner, and a fill that appears
- * only on hover or selection. A field, by contrast, is an opaque well inset
- * into the page.
+ * A card here is a CHOICE, so it wears the shell's vocabulary for a choice
+ * rather than for a field. Every pickable surface in the product — the option
+ * list in the question card (`border-radius: var(--dsw-radius-md)`,
+ * `background: 0 0`), the command and trigger lists, the portalled menu — draws
+ * itself the same way: a transparent ground, a `radius-md` corner, and a fill
+ * that appears only on hover or selection. A field, by contrast, is an opaque
+ * well inset into the page.
  *
  * So a card here is:
  *
@@ -296,9 +296,9 @@ function Card({ suggestion, onPick, t }: {
         font: 'inherit',
         cursor: 'pointer',
         color: 'var(--dsw-alias-label-primary)',
-        // The shell's own recipe for a pickable surface, and the whole point of
-        // this rewrite — see the module note for the two ingredients the first
-        // version shared with the composer card.
+        // The shell's own recipe for a pickable surface — see the module note for
+        // the two composer materials that would make this card read as a
+        // second input box, and which of them this avoids.
         //
         // A TRANSLUCENT fill, not an opaque one, and not "no fill" either. The
         // shell states the reasoning for this exact choice in
@@ -687,11 +687,11 @@ export function SuggestionCards(props: SuggestionCardsProps): ReactNode {
       snapTo(from)
     }
     posRef.current = to
-    // No frame gap needed before the slide: `snapTo` wrote
-    // `transition: none` and `slideTo` writes the curve back, so this one
-    // call both re-arms the transition and sets the destination. Deferring
-    // it a frame (as an earlier version did, to re-enable a React-declared
-    // transition) only made every press start one frame late.
+    // No frame gap before the slide: `snapTo` wrote `transition: none` and
+    // `slideTo` writes the curve back, so this one call both re-arms the
+    // transition and sets the destination. Deferring it with
+    // `requestAnimationFrame` would do the same work a frame later, starting
+    // every press one frame late for nothing.
     slideTo(to)
   }, [ring, ready, n, snapTo, slideTo, bumpAutoplay])
 
@@ -811,17 +811,17 @@ export function SuggestionCards(props: SuggestionCardsProps): ReactNode {
         gap: 6,
         minWidth: 0,
         // Breathing room, and the reason for it is structural rather than
-        // decorative. The strip lives in the hero's own content div, and
-        // directly below the hero sits the workspace row and then the input
-        // card — with a 8px composer gap between them. Measured before this
-        // change: cards ended at y=190, the row began at 206, the input at
-        // 242. Nothing was overlapping, but the vertical rhythm was 12 / 16 /
-        // 8, so the three cards and the input box read as one packed column:
-        // a row of boxes, then a bigger box.
+        // decorative. The strip lives in the hero's own content div, and below
+        // it sit the workspace row and then the input card, with an 8px
+        // composer gap between them. The three are close enough that equal
+        // spacing above and below would read as one packed column — a row of
+        // boxes, then a bigger box — instead of a strip that belongs to the
+        // hero.
         //
-        // The fix is to give the strip a clear band of its own — more space
-        // below it than above, so it separates from the composer rather than
-        // running into it. The exact numbers are asserted by the render check.
+        // So the band is asymmetric: less space above, which keeps the strip
+        // attached to the headline it illustrates, and more below, which
+        // separates it from the composer. The exact numbers are asserted by
+        // the render check.
         margin: '12px 0 22px',
       }}
     >

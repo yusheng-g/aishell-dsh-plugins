@@ -17,25 +17,25 @@
  * | keyring service name | `aishell-dsh-plugins` |
  * | encrypted file name | `plugins.credentials.enc` |
  *
- * ## Why it is not a plugin config option
+ * ## Why it is a build-time constant
  *
- * It was one, briefly: `keyringService` sat on four plugins' `Config`. Only one
- * of the four writes and all four read, so a deployment that set it on a reader
- * but not the writer stored credentials in one namespace and looked for them in
- * another — the form said "saved" while every tool said "not authenticated".
- * A knob whose only observable effect is that failure is not worth having.
+ * The value has to be the same on both sides of a credential: the writer that
+ * stores it and the reader that looks it up. A runtime setting can be applied
+ * to one plugin and not another, and the result is a form that says "saved"
+ * beside tools that say "not authenticated" — a failure whose only symptom is
+ * the one thing the setting exists to control.
  *
  * A constant cannot be set on one side only. Two deployments that must not see
  * each other's credentials (a staging profile beside a production one) differ
  * by *building* differently, which is the honest place for a persistence
  * boundary.
  *
- * ## Why there is no migration
+ * ## Why the default namespace carries no migration path
  *
- * The default changed from `aishell-dsh` to `aishell-dsh-plugins` before the
- * first release, so no install ever wrote the old namespace. Nothing reads it,
- * and adding a migration path would mean keeping the old name alive forever for
- * a state that never existed.
+ * `plugins` is the first and only scope, so a build that sets nothing lands on
+ * it and a build that sets something has deliberately moved to a namespace of
+ * its own. There are no two names to reconcile, so there is no migration path
+ * to write — and none is needed until a release renames this default.
  *
  * @module @huaweidevtools/aishell-dsh-credentials-store/scope
  */

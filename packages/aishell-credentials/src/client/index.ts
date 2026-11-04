@@ -9,10 +9,10 @@
  * verified account name come back through `ctx.configForms`, which the chips
  * and the form read.
  *
- * There is no Settings section any more: the form is the one credential
- * surface, opened either by a chip click (the visibility state machine's
- * manual posture) or by a tool call blocked on credentials (the Host-mirrored
- * posture). Both render the same component in `conversation.composer`.
+ * The form is the one credential surface, and a chip click is what opens it.
+ * It renders in `conversation.composer`, and there is no Settings section
+ * beside it: one place to enter a credential means one place to look when none
+ * is working.
  *
  * @module @huaweidevtools/aishell-dsh-client-credentials/client
  */
@@ -147,8 +147,8 @@ async function clearBothStores(t: (key: AishellLocaleKey, params?: Record<string
  * Read the credential prefills the host has in its environment.
  *
  * Failure is not an event: a host with nothing in its environment answers an
- * empty object, and a route that cannot be reached answers `{}` too, because a
- * form that starts empty is exactly the behaviour before this existed.
+ * empty object, and a route that cannot be reached answers `{}` too. A form
+ * that starts empty is the ordinary case, so there is nothing to report.
  *
  * @returns the prefills, or an empty object.
  */

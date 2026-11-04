@@ -1,19 +1,17 @@
 /**
  * Reading the operator's Huawei Cloud credentials for control-plane requests.
  *
- * The read is delegated to `credentials-store/accounts`, which is now the one
- * place the account names and the pairing rule live. Every plugin in this set
- * that signs with the same key pair goes through it — this module, the LLM
- * adapter, the credential form's Host route and the ops tools — so they cannot
- * disagree about which keyring entries are the credentials or about what
- * "half a pair" means.
+ * The read is delegated to `credentials-store/accounts`, the one place the
+ * account names and the pairing rule live. Every plugin in this set that signs
+ * with the same key pair goes through it — this module, the LLM adapter, the
+ * credential form's Host route and the ops tools — so they cannot disagree
+ * about which keyring entries are the credentials, or about what "half a pair"
+ * means.
  *
- * It used to say here that the literals were re-declared because
- * `aishell-credentials` kept them unexported and the other packages each had
- * their own copy. That was an accurate description of a real hazard, not a
- * reason to keep it: a divergence in these names would not fail a build, it
- * would surface as one plugin working and another reporting "not
- * authenticated" on a machine where the operator had stored exactly one pair.
+ * Those names are a persistence contract: a second copy of them does not fail a
+ * build, it surfaces as one plugin working while another reports "not
+ * authenticated" on a machine where the operator has stored exactly one pair.
+ * One shared definition is what rules that out.
  *
  * @module @huaweidevtools/aishell-dsh-e2b/credentials
  */

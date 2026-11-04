@@ -5,9 +5,9 @@
  * call {@link createCredentialsStore} and get a {@link CredentialsStore} —
  * they never learn which backend is serving. The factory probes backends in
  * priority order (OS keyring first, process memory last) and returns the
- * first that answers. New backends (fingerprint + encrypted file, etc.) slot
- * into the chain without touching callers. A keyring that answers the probe
- * but later rejects writes fails over to the next backend on first failure.
+ * first that answers, so a backend can be added to the chain without any
+ * caller changing. A keyring that answers the probe but later rejects writes
+ * fails over to the next backend on first failure.
  *
  * This is a tool library, not a DSH plugin — no `dsh.client`, no
  * `cordis.patch.yml`, no `apply`. DSH's own `ctx.credentials` is untouched;
@@ -103,6 +103,6 @@ function createFallbackStore(config: CredentialsStoreConfig): CredentialsStore {
 
 export { CREDENTIAL_SCOPE, CREDENTIALS_FILE_NAME, DEFAULT_SCOPE, KEYRING_SERVICE } from './scope.ts'
 export { KeyringBackend, __setKeyringModule } from './backends/keyring.ts'
-export { FingerprintBackend } from './backends/fingerprint.ts'
+export { FingerprintBackend, UnreadableCredentialsFile } from './backends/fingerprint.ts'
 export { MemoryBackend, __resetSharedMemoryBackend, sharedMemoryBackend } from './backends/memory.ts'
 export { FailoverStore } from './failover.ts'

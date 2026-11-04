@@ -275,8 +275,8 @@ async function runAuth(
     }
     if (outcome.kind === 'cancelled' || outcome.kind === 'aborted') {
       // The call is over either way, and the shared request must not outlive
-      // it. An abort is the case that used to leak: the promise is still
-      // pending, so the next `auth` would join it and no form would appear.
+      // it. An abort leaves the promise pending, so without this the next
+      // `auth` would join it and no form would appear.
       deps.releaseForm()
       // One message for both: from here they are the same outcome, and no
       // credential was entered either way.
@@ -317,12 +317,12 @@ const MAX_FORM_ROUNDS = 10
  *
  * ## Why no instruction follows
  *
- * An earlier version ended with "Do not call auth again until they say to."
- * The intent was to stop a model retrying in a loop, but what it produced was
- * a model that treated every later sentence from the person as a question
- * about permission — asked to look again, it narrated its uncertainty about
- * whether that counted as consent, and stalled instead of either retrying or
- * explaining. The fact is enough; what follows it is the model's judgement.
+ * The message states the fact and stops. Adding "do not call auth again until
+ * they say to" reads as a permission rule to be interpreted, and a model given
+ * a rule it cannot evaluate narrates its uncertainty instead of acting: asked
+ * to look again, it reasons about whether that counts as consent, and neither
+ * retries nor explains. The fact is what the model needs; what follows from it
+ * is its judgement.
  */
 class CredentialEntryCancelled extends Error {
   constructor() {

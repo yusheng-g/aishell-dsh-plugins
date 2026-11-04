@@ -48,10 +48,10 @@ export const zh = {
   // The only card whose prompt is a DESIGN brief rather than a question about
   // the account, and the concrete company is what keeps it from producing
   // architecture prose: a named size, a named industry and a named compliance
-  // bar are constraints the model has to compute against. The first version
-  // asked for "a landing zone, covering account structure, network partitions,
-  // permission boundaries and audit requirements" — nothing anchored, so the
-  // only possible answer was generic.
+  // bar are constraints the model has to compute against. A brief without them
+  // — "a landing zone, covering account structure, network partitions,
+  // permission boundaries and audit requirements" — anchors nothing, so the
+  // only possible answer is generic.
   //
   // MIGRATION rather than a greenfield design, because that is the situation
   // an enterprise is actually in, and it forces the answer to deal with what

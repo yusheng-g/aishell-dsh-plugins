@@ -33,13 +33,12 @@
  *
  * ## Why the key is bound to the AK that minted it
  *
- * A stored key outlives the credentials that created it. Clearing or replacing
- * the AK/SK in the credential form therefore used to leave the old key — and so
- * the old tenant, with all its sandboxes — alive and usable, which contradicts
- * what clearing credentials is supposed to mean. A key with no expiry made that
- * permanent rather than temporary.
+ * A stored key outlives the credentials that created it, so clearing or
+ * replacing the AK/SK in the credential form has to take the key with it — a
+ * key with no expiry otherwise survives the credential for good, and the old
+ * tenant and all its sandboxes stay reachable.
  *
- * So the key records a fingerprint of the AK that minted it, and {@link get}
+ * The key records a fingerprint of the AK that minted it, and {@link get}
  * discards a stored key whose fingerprint no longer matches the stored
  * credentials. Three consequences are deliberate:
  *
@@ -193,6 +192,17 @@ export class SandboxKeySource {
   private current: StoredKey | undefined
   /** The in-flight create, so concurrent callers share one request. */
   private pending: Promise<StoredKey> | undefined
+  /**
+   * Bumped by {@link invalidate}.
+   *
+   * A create signs with the credentials it was handed, and the network round
+   * trip is long enough to outlast them: a person can clear or replace their
+   * AK/SK while a key is being minted. The generation is how the finished
+   * create notices — its value is the one captured before the request, so a
+   * mismatch means the credentials it signed under are gone and the key it is
+   * holding must not be adopted or stored.
+   */
+  private generation = 0
 
   constructor(options: SandboxKeyOptions) {
     this.options = options
@@ -256,15 +266,37 @@ export class SandboxKeySource {
    * Forget the key, so the next {@link get} creates a new one.
    *
    * Called when the gateway refuses the key as unauthenticated — the one
-   * signal that it has stopped working earlier than its expiry said. The
-   * replacement is a different key, and therefore a different tenant: sandboxes
-   * created under the old one stop being reachable through this plugin.
+   * signal that it has stopped working earlier than its expiry said — and when
+   * the stored credentials change.
+   *
+   * The replacement is a different key, and therefore a different tenant:
+   * sandboxes created under the old one stop being reachable through this
+   * plugin.
+   *
+   * ## Why the generation is bumped and `pending` is not cleared
+   *
+   * Clearing `pending` would let a concurrent caller start a second create
+   * immediately, which is two keys and two tenants — the thing the shared
+   * promise exists to prevent. Bumping the generation instead leaves the
+   * in-flight create shared, and makes it fail when it lands: its key was
+   * minted under credentials that no longer exist, so adopting it would put a
+   * credential granted under a cleared account back into the store.
+   *
+   * The clear is best-effort. A store that refuses the delete still has the key
+   * dropped from memory, and the fingerprint check rejects it on the next read
+   * anyway — throwing here would turn a refresh into a failure the caller
+   * cannot act on.
    */
   invalidate(): void {
     this.current = undefined
+    this.generation += 1
     // Only the e2b section: the AK/SK live in the same record and are not this
     // plugin's to clear.
-    clearE2BKey(this.options.store)
+    try {
+      clearE2BKey(this.options.store)
+    } catch {
+      // Best-effort: see the note above.
+    }
   }
 
   /**
@@ -273,6 +305,8 @@ export class SandboxKeySource {
    * @param credentials - the pair to sign with; already read by {@link get},
    *   so the fingerprint recorded on the key is the one it was minted under.
    * @param signal - caller cancellation, forwarded to the fetch.
+   * @throws {SandboxKeyError} when the credentials changed while the request
+   *   was in flight, so the key that came back belongs to none of them.
    */
   private async createKey(
     credentials: SignCredentials | undefined,
@@ -281,15 +315,19 @@ export class SandboxKeySource {
     if (credentials === undefined) {
       // Bilingual, and naming only the condition — the same copy
       // `aishell-deploy` uses for its blocked tool call. Which affordance
-      // opens the credential form is the UI's business, and there is no longer
-      // a Settings section to point at; "authenticate" is what the reader acts
-      // on. No `aishell-e2b:` prefix here either: the tool layer already
-      // prefixes this message with the call that failed.
+      // opens the credential form is the UI's business; "authenticate" is what
+      // the reader acts on. No `aishell-e2b:` prefix here either: the tool
+      // layer already prefixes this message with the call that failed.
       throw new SandboxKeyError(
         '未进行华为云 IAM 认证，请认证后重试。'
         + ' / Not authenticated with Huawei Cloud IAM. Please authenticate, then retry.',
       )
     }
+
+    // Captured before the request: the comparison below is against the state
+    // the key was actually minted under, not against whatever is true when it
+    // lands.
+    const generation = this.generation
 
     const url = new URL(`${this.options.baseUrl}${KEYS_PATH}`)
     // No body: both create fields are optional, and the service accepts a
@@ -327,13 +365,25 @@ export class SandboxKeySource {
     // credentials actually used to sign — not re-read afterwards, which could
     // be a newer pair than the one the service just issued against.
     const created = { ...await readCreatedKey(response), akFingerprint: fingerprint(credentials.ak) }
+
+    // The credentials changed while this request was in flight. Adopting the
+    // key would put one minted under a cleared account back into service, and
+    // storing it would leave the record behind for the next process — the
+    // exact thing an invalidation exists to prevent.
+    if (generation !== this.generation) {
+      throw new SandboxKeyError(
+        'aishell-e2b: the Huawei Cloud credentials changed while a sandbox key was being '
+        + 'created, so that key belongs to the previous account and was discarded. '
+        + 'Retry with the current credentials.',
+      )
+    }
+
     try {
       writeE2BKey(this.options.store, toStoredSection(created))
-    } catch (error) {
+    } catch {
       // A key that could not be stored is still usable for this process; the
       // next start simply creates another. Reporting a failure here would
       // discard a working key over a storage problem.
-      void error
     }
     return created
   }

@@ -1,11 +1,11 @@
 /**
  * Serialize harness {@link GenerateOptions} into an OpenAI-compatible wire request.
  *
- * Messages without images serialize to a plain string, exactly as before image
- * support existed. A message carrying an image serializes to an ordered part
- * list instead — a handle-text part naming the image, then the image itself as
- * a base64 data URL — which is the only shape an OpenAI-compatible endpoint
- * accepts image input in.
+ * A message without an image serializes to a plain string — the shape every
+ * OpenAI-compatible endpoint accepts for text. A message carrying one
+ * serializes to an ordered part list instead: a handle-text part naming the
+ * image, then the image itself as a base64 data URL, which is the only shape
+ * those endpoints accept image input in.
  *
  * Image bytes are not read here. The harness hands over durable references,
  * not bytes, so `prepareRequestImages` resolves them one step ahead of this
@@ -46,8 +46,8 @@ export function serializeRequest(
   // `system` is the one-shot caller's system slot and belongs ahead of the
   // history, per its own contract ("adapters map it to the provider's system
   // slot ahead of `messages`"). Loop-built requests leave it undefined and
-  // carry the prompt as a leading system message instead, so this is a no-op
-  // for the ordinary conversation path.
+  // carry the prompt as a leading system message, so this is a no-op for the
+  // ordinary conversation path.
   if (options.system !== undefined) {
     messages.push({ role: 'system', content: options.system })
   }
@@ -234,20 +234,37 @@ function contentFor(
  * target is for), so the version is the only description of the bytes actually
  * being sent.
  *
- * Encoded through `btoa` over the byte string rather than `Buffer`: this
- * package compiles host and browser halves in one project under `types: []`
- * with the DOM lib, so the Node global is neither declared nor reachable here.
- * `btoa` is a global in both Node 22+ and every browser, which is why it is
- * the one that typechecks in both halves.
+ * Encoded through `btoa` over a byte string rather than `Buffer`: this package
+ * compiles host and browser halves in one project under `types: []` with the
+ * DOM lib, so the Node global is neither declared nor reachable here. `btoa` is
+ * a global in both Node 22+ and every browser, which is why it is the one that
+ * typechecks in both halves.
+ *
+ * The byte string is built in chunks. One `String.fromCharCode` per byte is
+ * quadratic in the string's length on engines without rope concatenation, and
+ * a request image may carry a megabyte; spreading a bounded chunk into the
+ * call is linear and stays under the argument-count limit.
  *
  * @param version - prepared request version.
  * @returns a base64 data URL.
  */
 function dataUrl(version: RequestImageAttachment): string {
-  let binary = ''
-  for (const byte of version.data) binary += String.fromCharCode(byte)
-  return `data:${version.mediaType};base64,${btoa(binary)}`
+  const bytes = version.data
+  const chunks: string[] = []
+  for (let start = 0; start < bytes.length; start += BYTE_STRING_CHUNK) {
+    chunks.push(String.fromCharCode(...bytes.subarray(start, start + BYTE_STRING_CHUNK)))
+  }
+  return `data:${version.mediaType};base64,${btoa(chunks.join(''))}`
 }
+
+/**
+ * Bytes converted per `String.fromCharCode` call.
+ *
+ * A power of two below the argument-count ceiling every engine allows (the
+ * lowest is 65535), chosen so the spread stays well clear of it rather than at
+ * the edge.
+ */
+const BYTE_STRING_CHUNK = 0x8000
 
 /** Type guard for tool-call blocks. */
 function isToolCallBlock(block: ContentBlock): block is Extract<ContentBlock, { type: 'tool-call' }> {

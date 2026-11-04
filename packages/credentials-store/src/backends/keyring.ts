@@ -9,12 +9,12 @@
  *
  * On Linux the binding picks a store itself: Secret Service (gnome-keyring,
  * KWallet, KeePassXC) first, then — silently — the kernel keyutils keyring.
- * That fallback is wrong for credentials, and the binding's README says so:
- * the kernel keyring is "completely in-memory and will not persist across
+ * The kernel keyring is the wrong target for credentials, and the binding's own
+ * README says so: it is "completely in-memory and will not persist across
  * reboots". A machine with no Secret Service (a container, CI, a systemd unit
- * with no session bus) would therefore accept credentials, report them stored,
- * and lose them at the next reboot — with `credentialsStored: true` left in
- * the profile pointing at nothing.
+ * with no session bus) would accept credentials, report them stored, and lose
+ * them at the next reboot — with `credentialsStored: true` left in the profile
+ * pointing at nothing.
  *
  * Pinning `{ linux: { store: 'secret-service' } }` makes an unavailable
  * service throw from the constructor probe instead, so
@@ -67,8 +67,8 @@ function loadKeyring(): KeyringModule {
  * Construction probes the keyring once — if the native module cannot be loaded
  * (no prebuilt binding for this platform), or the Linux Secret Service is
  * unavailable, it throws and {@link createCredentialsStore} falls back to the
- * next backend. Without the pin the absent-service case does not throw; see
- * the module note.
+ * next backend. The pin is what makes the second case throw; see the module
+ * note.
  */
 export class KeyringBackend implements CredentialsStore {
   private readonly serviceName: string
@@ -104,8 +104,14 @@ export class KeyringBackend implements CredentialsStore {
     try {
       new this.Entry(this.serviceName, account, this.options).deletePassword()
     } catch (error: unknown) {
-      // deletePassword on an absent entry may throw on some backends;
-      // treat that as a no-op rather than an error.
+      // Deleting an absent entry is not an error, but the native binding has no
+      // stable code for it — only wording. This filter is deliberately narrow:
+      // it matches the *absent-entry* spellings and not "no result found",
+      // which a **locked** Secret Service collection reports for entries that
+      // really exist. Widening it to cover that would turn a failed clear into
+      // a silent no-op, and the credential would keep reading back after the
+      // person asked for it to be gone. `FailoverStore.delete` is what handles
+      // the locked case — it needs this error to escape from here to see it.
       if (!String(error).includes('not found') && !String(error).includes('no entry')) {
         throw error
       }

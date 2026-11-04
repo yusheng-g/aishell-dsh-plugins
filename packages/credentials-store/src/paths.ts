@@ -1,17 +1,18 @@
 /**
  * Where per-host state lives. One definition, shared.
  *
- * ## Why this lives in the store package
+ * ## Why one definition
  *
  * `DSH_HOME` is the host's data directory, and two things in this repo derive
  * from it: the encrypted credentials file here, and the terraform cache in
- * `aishell-deploy`. Defining it twice would let the two drift — the same
- * failure shape the credential-scope constant was created to end.
+ * `aishell-deploy`. Two resolutions of the same variable can disagree — a
+ * trailing-slash difference, a different fallback — and the result is state
+ * written to one directory and looked for in another. One definition makes that
+ * impossible.
  *
- * The direction is forced by the dependency graph: `aishell-deploy` already
- * depends on this package, so a definition here is reachable from there, while
- * the reverse would be a cycle. This module is the lower of the two, so it is
- * where the definition belongs.
+ * It sits in the lower of the two packages because the dependency graph runs
+ * that way: `aishell-deploy` already depends on this one, so a definition here
+ * is reachable from there, while the reverse would be a cycle.
  *
  * @module @huaweidevtools/aishell-dsh-credentials-store/paths
  */
@@ -23,8 +24,8 @@ import { join } from 'node:path'
  * The fallback data directory when the host sets no `DSH_HOME`.
  *
  * `~/.aishell` — the same directory the desktop app uses, so a library or
- * headless run shares one location with a real install rather than inventing a
- * second home directory.
+ * headless run lands where a real install keeps its state rather than creating
+ * a second home directory.
  */
 export const FALLBACK_HOME_NAME = '.aishell'
 

@@ -10,15 +10,14 @@
  *
  * ## Why the split is stated three ways
  *
- * An earlier version drew the line at lifecycle alone: "does the result need to
- * outlive the task?" That is the property that actually decides the tier, but it
- * is one the model has to *infer* about work that has not been described in
- * those terms yet.
- *
- * Two things make it answerable instead:
+ * The deciding property is lifecycle — does the result need to outlive the
+ * task? — but that is one the model has to *infer* about work nobody has
+ * described in those terms yet. Two more signals make the same question
+ * answerable directly:
  *
  *   - **What the user asked for.** "A web page or a demo" versus "a production
- *     system" is a distinction a person can answer directly.
+ *     system" is a distinction a person can answer without knowing what a
+ *     sandbox is.
  *   - **What the work needs.** The one capability a sandbox has that this
  *     machine does not is a public address. A request to deploy something and
  *     get a URL back is the strongest signal there is, and it is stated first

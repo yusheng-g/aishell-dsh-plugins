@@ -3,10 +3,9 @@
  *
  * The page's row for the aishell family is read-only: its profile has no
  * fields the host editor knows how to write, and its credentials are entered
- * through the credential form the `aishell-credentials` chips open. What the
- * row should tell the user is the one fact the old card extension distilled —
- * ready or not — so the browser half paints it as a status dot beside the
- * row's name and hides the header's Edit button (see
+ * through the credential form the `aishell-credentials` chips open. The one
+ * fact the row should carry is readiness, so the browser half paints it as a
+ * status dot beside the row's name and hides the header's Edit button (see
  * `client/provider-row-shadow.ts`).
  *
  * The readiness fact is read from the `aishell-client-credentials` settings

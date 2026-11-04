@@ -1,18 +1,15 @@
 /**
  * The Huawei Cloud credential vocabulary every plugin in this set shares.
  *
- * ## Why this module exists
+ * ## Why one module owns the account names
  *
- * This repo once read the same keyring entries from four places, each declaring
- * the account names itself and re-implementing "read AK and SK as a pair". The
- * account names are a *persistence* contract, so a divergence would not fail a
- * build — it would surface as one plugin working and another reporting "not
- * authenticated" on a machine where the person had stored exactly one pair, and
- * the cause would be invisible in the diff that introduced it.
+ * The account names and the "AK and SK are one unit" rule are a *persistence*
+ * contract. A second declaration of either does not fail a build: it surfaces
+ * as one plugin working and another reporting "not authenticated" on a machine
+ * where exactly one pair is stored, and the diff that introduced it looks
+ * harmless. Keeping them in one file makes the contract have one owner.
  *
- * Everything now goes through this file.
- *
- * ## One entry, not three
+ * ## One record, holding the whole bundle
  *
  * The store holds **one** record, `aishell-credential`, whose value is a single
  * JSON bundle encoded as base64:
@@ -24,18 +21,16 @@
  * }
  * ```
  *
- * The earlier layout was three separate entries (`HW_ACCESS_KEY`,
- * `HW_SECRET_KEY`, `HW_SECURITY_TOKEN`). That had two problems this fixes:
+ * One record is what makes a save one operation and a read one consistent
+ * snapshot:
  *
- *   - **A save was four operations.** Clear, then write AK, then SK, then
- *     token. Every backend is per-entry, so a failure between them left a
- *     half-set behind, and nothing rolled it back.
- *   - **A read was three reads.** A concurrent write landing between them could
- *     hand back a new AK with an old SK — a pair that passes "both present" and
- *     then fails at the gateway with 401, pointing nowhere near the cause.
- *
- * One entry makes a write one atomic operation and a read one consistent
- * snapshot.
+ *   - **A save is one write.** Splitting the pair across entries makes every
+ *     save a sequence, and every backend is per-entry, so a failure between two
+ *     of them leaves a half-set behind that nothing rolls back.
+ *   - **A read is one read.** Reading the AK and the SK separately lets a
+ *     concurrent write land between them: the caller gets a new AK with an old
+ *     SK, which passes "both present" and then fails at the gateway with 401,
+ *     pointing nowhere near the cause.
  *
  * ## base64 is an encoding, not encryption
  *
@@ -50,8 +45,24 @@
  * back. Two processes doing that concurrently can lose one of the changes. That
  * is accepted rather than solved: the only writer is a person via the
  * credential form, and both the e2b key and the AK/SK are refreshed by that
- * same person. A lost update would be corrected by the next save. Solving it
+ * same person, so a lost update is corrected by the next save. Solving it
  * properly needs compare-and-swap, which the keyring API does not offer.
+ *
+ * ## One accepted consequence: a partial bundle can overwrite an unreadable one
+ *
+ * A read that cannot decrypt the file reports "nothing stored", so an
+ * {@link updateCredentials} built on it computes its next bundle from an empty
+ * one and writes that. For `clearE2BKey` that means the written record carries
+ * only whatever the updater added, and the section it could not read is no
+ * longer in the live file.
+ *
+ * That is not repaired here, because there is nothing to repair it *from* — the
+ * bytes are unreadable. What limits the damage is the file backend's write path:
+ * an unreadable file is moved to `<name>.unreadable-<timestamp>` rather than
+ * overwritten, so the old record survives on disk and the next successful save
+ * starts from an empty map. A reader who cannot decrypt the file has already
+ * lost those credentials; the guarantee is only that the file they were in is
+ * not destroyed.
  *
  * @module @huaweidevtools/aishell-dsh-credentials-store/accounts
  */
@@ -69,19 +80,23 @@ import type { SignCredentials } from './signer.ts'
 export const CREDENTIAL_ACCOUNT = 'aishell-credential'
 
 /**
- * Entries written by the earlier three-key layout, in the order they are read
- * during migration.
+ * The per-field account names a store may still hold beside the bundle.
  *
- * Kept only so an existing install keeps working: see {@link readCredentials}.
- * New writes never touch these.
+ * These are the read-side names of a store written field-by-field instead of
+ * as one record. {@link readCredentials} folds them into
+ * {@link CREDENTIAL_ACCOUNT} on first read, so a machine that holds them keeps
+ * working; nothing writes them.
+ *
+ * The order is the order the migration reads them: access key, secret key,
+ * token.
  */
 export const LEGACY_ACCOUNTS = ['HW_ACCESS_KEY', 'HW_SECRET_KEY', 'HW_SECURITY_TOKEN'] as const
 
 /**
- * The legacy entry holding an e2b API key on its own.
+ * The standalone e2b key entry, beside the per-field names above.
  *
- * Folded into the bundle by {@link readCredentials}. Kept as a constant because
- * the migration has to name it.
+ * Folded into the bundle by {@link readCredentials}, for the same reason: a
+ * store written before the bundle existed keeps working. Nothing writes it.
  */
 export const LEGACY_E2B_ACCOUNT = 'AISHELL_E2B_API_KEY'
 
@@ -195,12 +210,12 @@ function isE2BSection(value: unknown): value is E2BSection {
 }
 
 /**
- * Read the whole bundle, migrating a legacy layout on the way.
+ * Read the whole bundle, folding a per-field store into it on the way.
  *
- * Migration is lazy and idempotent: the first read that finds no bundle but
- * finds legacy entries merges them into one record, writes it, and removes the
- * old entries. A failed write leaves the legacy entries alone, so the next read
- * tries again — the person is never left with neither layout.
+ * The fold is lazy and idempotent: a read that finds no bundle but finds the
+ * per-field names merges them into one record, writes it, and removes the old
+ * entries. A failed write leaves them in place so the next read tries again —
+ * a store is never left with neither layout.
  *
  * @param store - the caller's credential store.
  * @returns the bundle; empty when nothing is stored.
@@ -215,10 +230,10 @@ export function readCredentials(store: CredentialsStore): CredentialBundle {
 }
 
 /**
- * Merge the legacy entries into one record and remove the old ones.
+ * Merge the per-field entries into one record and remove the old ones.
  *
  * @param store - the caller's credential store.
- * @returns the migrated bundle, or `undefined` when there was nothing to move.
+ * @returns the merged bundle, or `undefined` when there was nothing to move.
  */
 function migrateLegacy(store: CredentialsStore): CredentialBundle | undefined {
   const ak = store.get(LEGACY_ACCOUNTS[0])
@@ -235,9 +250,10 @@ function migrateLegacy(store: CredentialsStore): CredentialBundle | undefined {
       }
       : undefined
 
-  // The legacy e2b entry held `{ key, expiresAt, akFingerprint }`. Re-keyed to
-  // the bundle's snake-case spelling; an older bare key still reads as one that
-  // never expires, which is how the reader treated it.
+  // The standalone entry carries `{ key, expiresAt, akFingerprint }`; it is
+  // re-keyed to the bundle's snake-case spelling here. A bare key with no JSON
+  // around it reads as one that never expires, which is the reading the rest of
+  // the store gives an unknown expiry.
   const aisleE2B = legacyE2BSection(legacyKey)
 
   if (huaweicloud === undefined && aisleE2B === undefined) return undefined
@@ -250,16 +266,23 @@ function migrateLegacy(store: CredentialsStore): CredentialBundle | undefined {
   try {
     store.set(CREDENTIAL_ACCOUNT, encodeBundle(bundle))
   } catch {
-    // Could not write the merged record — leave the legacy entries in place so
-    // the next read retries rather than losing the credentials.
+    // Could not write the merged record — leave the per-field entries in place
+    // so the next read retries rather than losing the credentials.
     return bundle
   }
-  for (const account of LEGACY_ACCOUNTS) store.delete(account)
-  store.delete(LEGACY_E2B_ACCOUNT)
+  // The merged record is durable, so the old entries are redundant now. Each
+  // delete is best-effort: a locked keyring rejects deletes as well as writes,
+  // and letting that propagate would make a **successful** migration look like
+  // a failed read to the caller. A leftover entry costs nothing — a read
+  // returns the bundle as soon as it exists, and `clearCredentials` removes
+  // these names too — whereas an exception here surfaces as "could not read
+  // credentials" on a store that is fine.
+  for (const account of LEGACY_ACCOUNTS) { tryDelete(store, account) }
+  tryDelete(store, LEGACY_E2B_ACCOUNT)
   return bundle
 }
 
-/** Read one legacy e2b entry into its bundle section. */
+/** Read one standalone e2b entry into its bundle section. */
 function legacyE2BSection(raw: string | undefined): E2BSection | undefined {
   if (raw === undefined || raw === '') return undefined
   let parsed: unknown
@@ -284,6 +307,31 @@ function legacyE2BSection(raw: string | undefined): E2BSection | undefined {
 
 /** The expiry recorded for a key that does not expire. */
 export const FOREVER_EXPIRY = '9999-12-31T23:59:59.000Z'
+
+/**
+ * Delete an entry, swallowing a backend refusal.
+ *
+ * For every caller whose success does not depend on the delete landing — the
+ * migration's cleanup above, and `clearCredentials` below it. The store is
+ * allowed to refuse (a locked keyring rejects deletes, a read-only backend has
+ * nothing to delete from), and in each of those cases the entry is either
+ * already gone or will be superseded; throwing would report a failure for work
+ * that is not needed.
+ *
+ * Not used where the delete *is* the operation — a save route clearing before
+ * it writes must know the clear happened, and that path calls `store.delete`
+ * directly.
+ *
+ * @param store - the caller's credential store.
+ * @param account - the entry to remove.
+ */
+function tryDelete(store: CredentialsStore, account: string): void {
+  try {
+    store.delete(account)
+  } catch {
+    // Best-effort: see the note above.
+  }
+}
 
 /**
  * Read the Huawei Cloud pair.
@@ -351,11 +399,11 @@ export function updateCredentials(
 }
 
 /**
- * Store the Huawei Cloud pair, replacing any previous one.
+ * Store the Huawei Cloud pair, replacing whatever is there.
  *
  * One write, so the pair can never be left half-replaced. A save without a
- * token removes a previously stored one: a token belongs to the credential set
- * that carried it, and inheriting a stale one would sign the next request with
+ * token removes a stored one: a token belongs to the credential set that
+ * carried it, and inheriting a stale one would sign the next request with
  * someone else's session.
  *
  * @param store - the caller's credential store.
@@ -400,15 +448,22 @@ export function clearE2BKey(store: CredentialsStore): void {
  *
  * The whole record goes, so a clear cannot leave a token or a key behind for
  * the next pair to inherit. Deleting an absent entry is a no-op in every
- * backend, and the legacy entries are removed too so a half-migrated store does
- * not come back.
+ * backend.
+ *
+ * The per-field names are removed as well, so a store the fold never reached
+ * does not keep answering after a clear. Those deletes are best-effort and the
+ * main record's is not: a refusal on `CREDENTIAL_ACCOUNT` means the credentials
+ * are still there and the person has to be told, while the per-field names are
+ * leftovers whose removal nothing depends on. Swallowing the first would report
+ * a clear that did not happen.
  *
  * @param store - the caller's credential store.
+ * @throws when the backend refused to remove the main record.
  */
 export function clearCredentials(store: CredentialsStore): void {
   store.delete(CREDENTIAL_ACCOUNT)
-  for (const account of LEGACY_ACCOUNTS) store.delete(account)
-  store.delete(LEGACY_E2B_ACCOUNT)
+  for (const account of LEGACY_ACCOUNTS) tryDelete(store, account)
+  tryDelete(store, LEGACY_E2B_ACCOUNT)
 }
 
 /**

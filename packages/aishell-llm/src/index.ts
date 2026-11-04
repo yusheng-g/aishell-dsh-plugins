@@ -3,9 +3,9 @@
  *
  * Registers the `aishell` provider route on `ctx.llm`, routing model calls
  * through the aishell gateway. Every request is signed directly with the
- * user's AK/SK (SDK-HMAC-SHA256) — no intermediate API-key exchange. AK/SK
- * are read from the credential store (OS keyring with memory fallback) via
- * `createCredentialsStore`.
+ * user's AK/SK (SDK-HMAC-SHA256), read from the credential store (OS keyring
+ * with memory fallback) via `createCredentialsStore` — there is no API-key
+ * exchange between the credential and the call.
  *
  * Credential management (settings namespace + watch → store transfer) lives
  * in `aishell-credentials`; this plugin only consumes the stored credentials.
@@ -14,8 +14,8 @@
  * directory (`registerConfigurableProviders`), which is what the Models page
  * joins with live routes — and it carries a Config schema, without which the
  * settings mirror (and therefore the Models row) never lists this namespace.
- * The row itself carries no card: the browser half replaces the page's
- * Edit-card extension with a status dot beside the row's name (see
+ * The row has no card of its own: the browser half paints a status dot beside
+ * the row's name and hides the Edit button, which has nothing to edit (see
  * `client/provider-row-shadow.ts`).
  *
  * @module @huaweidevtools/aishell-dsh-llm

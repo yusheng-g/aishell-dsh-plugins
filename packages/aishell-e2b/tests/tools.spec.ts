@@ -34,6 +34,8 @@ let recoverable: Array<{ sandboxId: string, state: string }> = []
 let handleIsGone = false
 /** Body `files.read` reports, when a spec needs bytes that are not text. */
 let bytesBody: Uint8Array | undefined
+/** Stdout the stub's next successful command run reports, when it is not `ok\n`. */
+let stdoutOverride: string | undefined
 /** Pid `commands.kill` reports as already gone. */
 let alreadyGonePid = -1
 
@@ -101,7 +103,7 @@ function makeSandbox(id: string): StubSandbox {
           return { pid: 4242 }
         }
         if (commandBehavior === 'exit-nonzero') throw commandExitError(exitCode, 'out text', 'err text')
-        return { exitCode: 0, stdout: 'ok\n', stderr: '' }
+        return { exitCode: 0, stdout: stdoutOverride ?? 'ok\n', stderr: '' }
       },
       kill: async (pid: number, opts?: unknown) => {
         calls.push({ method: 'commands.kill', args: [pid, opts] })
@@ -192,6 +194,7 @@ let registry: InstanceType<typeof SandboxRegistry>
 beforeEach(() => {
   calls = []
   commandBehavior = 'ok'
+  stdoutOverride = undefined
   exitCode = 1
   hasFs = true
   fsWrites = []
@@ -419,6 +422,47 @@ describe('aishell__sandbox_commands_run', () => {
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toBe('ok\n')
     expect(result.outputTruncated).toBe(false)
+  })
+
+  it('caps output at 30 000 code points, not code units', async () => {
+    // The limit is what the context budget is spent in, and the two counts
+    // diverge the moment text is not ASCII. 40 001 astral characters are
+    // 40 001 code points but 80 002 code units: a unit-counted limit sees only
+    // 80 002 and truncates, while a point-counted one sees 40 001 — the two
+    // agree on *whether* to truncate here. What separates them is the length:
+    // truncating in units leaves 15 000 points, truncating in points leaves
+    // 30 000.
+    await withSandbox()
+    stdoutOverride = '😀'.repeat(40_001)
+
+    const result = await tools.get('aishell__sandbox_commands_run')!.execute(
+      { command: 'emit' },
+      exec(),
+    ) as { stdout: string, outputTruncated: boolean }
+
+    expect(result.outputTruncated).toBe(true)
+    expect([...result.stdout]).toHaveLength(30_000)
+  })
+
+  it('does not split a surrogate pair at the cut', async () => {
+    // An emoji is one code point and two code units, so a slice at a unit
+    // index lands between them and leaves a lone surrogate — not valid text,
+    // and rendered as a replacement character at the boundary.
+    await withSandbox()
+    stdoutOverride = '😀'.repeat(30_001)
+
+    const result = await tools.get('aishell__sandbox_commands_run')!.execute(
+      { command: 'emit' },
+      exec(),
+    ) as { stdout: string }
+
+    // Every code point survived whole: a split pair would decode as a lone
+    // surrogate, and re-joining the units would not equal the original rune.
+    const points = [...result.stdout]
+    expect(points).toHaveLength(30_000)
+    expect(points.every(point => point === '😀')).toBe(true)
+    // No lone surrogate anywhere in the result.
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(result.stdout)).toBe(false)
   })
 
   it('reports a non-zero exit as a result rather than failing the tool', async () => {

@@ -40,7 +40,14 @@ import {
 /** Credentials the source is handed; `undefined` models an unconfigured machine. */
 let credentials: SignCredentials | undefined
 /** Responses the stub fetch returns, consumed in order. */
-let responses: Array<Response | Error> = []
+/**
+ * Queued answers for the stub fetch, consumed in order.
+ *
+ * A thunk is awaited before its result is returned, which is what lets a spec
+ * hold a request open while it changes something — the credential clear that
+ * lands mid-create is the case that needs it.
+ */
+let responses: Array<Response | Error | (() => Promise<Response>)> = []
 /** Requests the stub fetch received. */
 let requests: Array<{ url: URL, init: RequestInit | undefined }> = []
 /** The store every source is given. */
@@ -52,7 +59,7 @@ const fetchImpl: typeof fetch = async (input, init) => {
   const next = responses.shift()
   if (next === undefined) throw new Error('no response queued')
   if (next instanceof Error) throw next
-  return next
+  return typeof next === 'function' ? await next() : next
 }
 
 /** A created-key response, as the service writes it. */
@@ -370,6 +377,46 @@ describe('SandboxKeySource — invalidate', () => {
     source.invalidate()
 
     expect(storedKey()).toBeUndefined()
+  })
+
+  it('discards a key whose create outlived the credentials it signed under', async () => {
+    // A create signs with the pair it was handed, and the round trip is long
+    // enough for the person to clear or replace that pair while it is in
+    // flight. Adopting the key that comes back would put a credential granted
+    // under a cleared account back into service, and storing it would leave
+    // the record behind for the next process.
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    responses = [async () => {
+      await gate
+      return created('sk-minted-under-old-creds')
+    }]
+    const source = makeSource()
+
+    const inFlight = source.get(undefined)
+    // The person clears their credentials, and the plugin reacts.
+    credentials = undefined
+    source.invalidate()
+    release()
+
+    await expect(inFlight).rejects.toThrow(SandboxKeyError)
+    await expect(inFlight).rejects.toThrow(/credentials changed/)
+    // Nothing was stored: the invalidation's delete is not undone by the
+    // create landing afterwards.
+    expect(storedKey()).toBeUndefined()
+  })
+
+  it('still shares one create across concurrent callers after an invalidate', async () => {
+    // Clearing `pending` on invalidate would let a concurrent caller start a
+    // second create immediately — two keys, two tenants. The generation guard
+    // has to leave the shared promise alone.
+    responses = [created('sk-e2b-1')]
+    const source = makeSource()
+
+    const [a, b] = await Promise.all([source.get(undefined), source.get(undefined)])
+    expect(a).toBe('sk-e2b-1')
+    expect(b).toBe('sk-e2b-1')
+    expect(requests).toHaveLength(1)
   })
 })
 

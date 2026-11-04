@@ -203,4 +203,41 @@ describe('credential routes — status and clear', () => {
     expect((await (await routes.get()).json()).configured).toBe(false)
     expect(statusWrites.flat().some(op => op.op === 'set' && op.path[0] === 'credentialsStored' && op.value === false)).toBe(true)
   })
+
+  it('answers a refused clear as JSON, and leaves the status alone', async () => {
+    // The store can refuse a delete: a locked keyring rejects them, and an
+    // unreadable encrypted file cannot be rewritten. Letting that escape would
+    // reach the browser as a transport failure with no body, and the card would
+    // say "could not reach the host" over a credential that is still stored.
+    //
+    // So the refusal has to arrive as a rendered verdict, with the status still
+    // `configured` — that is the whole difference between "cleared" and "did
+    // not clear", and the card shows it.
+    const statusWrites: Parameters<CredentialRoutesDeps['recordStatus']>[0][] = []
+    const announcements = { count: 0 }
+    // A store whose deletes are refused the way a locked keyring refuses them.
+    const store = new MemoryBackend()
+    store.delete = () => { throw new Error('Secret Service: no result found') }
+    const failing = createCredentialRoutes({
+      store,
+      verify: () => Promise.resolve('account'),
+      recordStatus: (ops) => { statusWrites.push(ops) },
+      hint: () => '',
+      notifyChanged: () => { announcements.count += 1 },
+    })
+
+    const response = await failing.clear()
+    const body = await response.json() as { ok: boolean, error?: string }
+
+    expect(response.status).toBe(500)
+    expect(body.ok).toBe(false)
+    expect(body.error).toMatch(/no result found/)
+    // The status was not lowered, and no "changed" was announced: nothing
+    // changed.
+    expect(statusWrites.flat().some(op => op.op === 'set' && op.path[0] === 'credentialsStored')).toBe(false)
+    expect(announcements.count).toBe(0)
+    // And the failure is recorded where the form reads it, so the card shows
+    // the reason rather than a generic failure.
+    expect(statusWrites.flat().some(op => op.op === 'set' && op.path[0] === 'lastError')).toBe(true)
+  })
 })

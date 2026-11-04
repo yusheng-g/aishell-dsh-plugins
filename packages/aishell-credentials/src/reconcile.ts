@@ -1,19 +1,22 @@
 /**
  * Idempotent credential-status reconcile.
  *
- * The replacement for the old one-shot boot check in `apply()`. That check was
- * an else-if chain: the "set `credentialsStored`" branch and the "verify and
- * record the account name" branch were mutually exclusive, so on the boot where
- * `credentialsStored` flipped to true the hint branch was unreachable — the
- * account chips kept showing "unconfigured" until a second restart. Nothing
- * ever re-read the store after boot either, so credentials written after boot
- * (the env's `sync-hw-creds` writes them every minute) stayed invisible to the
- * UI. Independent branches fix the former; the caller's timer and GET-route
- * hook fix the latter.
+ * Derives `credentialsStored` and `accessKeyIdHint` from the store, and records
+ * only what changed. The two derivations are independent on purpose: a boot
+ * where the presence flag flips to true must still reach the branch that
+ * verifies and records the account name, or the chips show "unconfigured" until
+ * something else triggers a restart.
  *
- * Kept as a factory — not inlined in `apply()` — so the whole decision table
- * is drivable from a spec with a `MemoryBackend` and a fake verifier, never a
- * real keyring or IAM call (see `docs/memory.md` §15).
+ * Nothing re-reads the store on its own, so a credential written while the
+ * process is running — the environment's `sync-hw-creds` writes them every
+ * minute — would stay invisible to the UI. The caller's timer and the GET
+ * route's hook provide those re-reads; this module only has to be safe to call
+ * repeatedly, which it is: at steady state it records nothing and verifies
+ * nothing.
+ *
+ * Kept as a factory — not inlined in `apply()` — so the whole decision table is
+ * drivable from a spec with a `MemoryBackend` and a fake verifier, never a real
+ * keyring or IAM call (see `docs/memory.md` §15).
  *
  * @module @huaweidevtools/aishell-dsh-client-credentials/reconcile
  */

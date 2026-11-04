@@ -2,23 +2,21 @@
  * Runtime shadow of the aishell provider's Models-page row.
  *
  * The Models page renders each configured provider as a row whose header
- * (`rowHead`) shows the display name followed by an Edit button the aishell
- * family has no use for: the profile has no fields the host editor knows how
- * to write (the old card extension said so itself), and the row's directory
- * entry names no api-key credential, so the host header also paints no status
- * dot. What the user actually needs from this row is the one fact the old
- * card distilled — ready or not — and that reads better beside the name than
- * in a card below the header.
+ * (`rowHead`) shows the display name followed by an Edit button this family
+ * has no use for: the profile has no fields the host editor knows how to
+ * write, and the row's directory entry names no api-key credential, so the
+ * host header paints no status dot either. What the row should carry is the
+ * one fact that matters — ready or not — and it reads better beside the name
+ * than in a card below the header.
  *
  * The header lives in ui-settings-models, digest-protected with no slot for
- * the identity half (the `settings.models.provider-card` seat extends the
- * area BELOW the header, which is exactly the part this family no longer
- * wants). The shadow therefore works the way aishell-brand's host residues
- * do: find the row, patch the DOM. The row is located by its rendered name
- * (the directory entry's displayName, `PROVIDER_DISPLAY_NAME` — a literal
- * both halves share); the class names beside it are CSS-module hashes, so
- * they are matched by the same `[class*="…"]` substring selectors the hero
- * patch already relies on.
+ * the identity half (the `settings.models.provider-card` seat extends the area
+ * BELOW the header, which is exactly the part this family does not want). The
+ * shadow therefore works the way aishell-brand's host residues do: find the
+ * row, patch the DOM. The row is located by its rendered name (the directory
+ * entry's displayName, `PROVIDER_DISPLAY_NAME` — a literal both halves share);
+ * the class names beside it are CSS-module hashes, so they are matched by the
+ * same `[class*="…"]` substring selectors the hero patch already relies on.
  *
  * What the shadow does to a found row:
  *

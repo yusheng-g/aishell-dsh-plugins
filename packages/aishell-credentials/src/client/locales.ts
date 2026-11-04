@@ -61,10 +61,9 @@ export const zh = {
   // `m:ss` — see `formatCountdown` for why it is not spelled out.
   'form.browser.runningLabel': '登录中',
   'form.browser.notOpened': '若浏览器未自动打开，请',
-  // A link, not a clipboard action. The old copy said "手动复制链接到浏览器打开"
-  // and put the URL on the clipboard; a real link is one click and hands the
-  // navigation to the browser, which is also why a popup blocker cannot refuse
-  // it — the person is following a link rather than having a window opened for
+  // A link, not a clipboard action. A real link is one click, and it hands the
+  // navigation to the browser — which is also why a popup blocker cannot refuse
+  // it: the person is following a link rather than having a window opened for
   // them.
   //
   // Split into THREE keys because only the middle one is inside the anchor:

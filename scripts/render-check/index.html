@@ -272,31 +272,28 @@ window.matchMedia = (query) => {
         widths.map(x => x.toFixed(1)).join(','))
     }
 
-    // A card must not be dressed as a composer field. This is a REGRESSION
-    // guard, and it exists because the first version passed every other check
-    // here while looking like a second input box: geometry and behaviour were
-    // all correct, and only the surface recipe was wrong.
+    // A card must not be dressed as a composer field. Geometry and behaviour do
+    // not catch this — a card can be laid out perfectly, behave correctly, and
+    // still read as a second input box — so the surface recipe is asserted
+    // separately.
     //
-    // The two ingredients that made them read as siblings were both
-    // measurable. First, both took a rung of the same neutral ramp — the card
-    // `bg-module-platform`, the composer `specific-input-major`. Second, both
-    // drew their edge from the SAME token: `--dsw-elevation-soft` expands to
-    // `0 0 0 .5px <stroke-color>, …`, so a card that set
-    // `box-shadow: var(--dsw-elevation-soft)` and `border: none` still had a
-    // hairline, exactly like the composer card's. "No border" had not removed
-    // the outline; it had only moved it into the shadow.
+    // Two ingredients are what make a card read as a sibling of the composer,
+    // and both are measurable. First, a rung of the same neutral ramp: the
+    // card `bg-module-platform`, the composer `specific-input-major`. Second,
+    // an edge drawn from the SAME token: `--dsw-elevation-soft` expands to
+    // `0 0 0 .5px <stroke-color>, …`, so `border: none` plus that shadow still
+    // has a hairline, exactly like the composer card's. "No border" does not
+    // remove the outline; it only moves it into the shadow.
     //
     // So both are asserted positively, against the shell's own recipe for a
     // CHOICE surface — a translucent ground, `radius-md`, no shadow — rather
     // than against a list of forbidden colours.
     //
     // The fill must be TRANSLUCENT, which is a two-sided claim and is checked
-    // as one: an alpha below 1 keeps it off the "opaque well" side that made
-    // the first version read as an input, and a non-zero alpha keeps it off
-    // the "invisible on a white page" side. A fully transparent card passes a
-    // naive "not filled like a field" test while vanishing in the light
-    // theme — which is exactly what an earlier pass at this rewrite did
-    // before the light theme was measured.
+    // as one: an alpha below 1 keeps it off the "opaque well" side that reads
+    // as an input, and a non-zero alpha keeps it off the "invisible on a white
+    // page" side. A fully transparent card passes a naive "not filled like a
+    // field" test while vanishing in the light theme.
     //
     // COVERAGE BOUNDARY, stated honestly: this pins the card's OWN computed
     // styles and compares them against the composer double this page renders
@@ -336,11 +333,10 @@ window.matchMedia = (query) => {
         visible[0].tagName === 'BUTTON' && cs.cursor === 'pointer',
         `${visible[0].tagName} cursor=${cs.cursor}`)
 
-      // The claim the whole rewrite rests on, asserted as a DIFFERENCE
-      // against the composer double rather than as absolute values: the two
-      // must not share an edge treatment, and must not share a fill opacity.
-      // Both were true of the first version, and either one alone is enough
-      // to make a card read as a field.
+      // The claim the whole design rests on, asserted as a DIFFERENCE against
+      // the composer double rather than as absolute values: the two must not
+      // share an edge treatment, and must not share a fill opacity. Either one
+      // alone is enough to make a card read as a field.
       const composer = document.querySelector('.fakeInput')
       if (composer !== null) {
         const ccs = getComputedStyle(composer)
@@ -361,9 +357,9 @@ window.matchMedia = (query) => {
       // so reordering the strip or renaming an id cannot quietly weaken it:
       // the claim is "four cards, four tiles, four different colours".
       //
-      // This is the property that makes the row scannable, and it is also the
-      // one a single-accent regression would break while every other check
-      // here still passed — the failure mode that produced this rewrite.
+      // This is the property that makes the row scannable, and it is also the one a
+      // single-accent regression would break while every other check here
+      // still passed.
       const allTiles = [...document.querySelectorAll('[data-aishell-suggestion-track] > button')]
         .map(card => card.firstElementChild)
         .filter(tile => tile !== null)
@@ -495,9 +491,8 @@ window.matchMedia = (query) => {
       // The card's own ground is translucent, so the text sits on the
       // COMPOSITE of that ground over the page, not on the ground's colour.
       //
-      // Two things have to be got right here, and the first version got the
-      // second wrong. The colour may arrive in either of two shapes, and their
-      // components are on DIFFERENT scales:
+      // Two things have to be got right here. The colour may arrive in either of
+      // two shapes, and their components are on DIFFERENT scales:
       //
       //   rgba(38, 49, 72, 0.06)                    components are 0–255
       //   color(srgb 0.267 0.429 0.646 / 0.115)     components are 0–1
@@ -546,8 +541,8 @@ window.matchMedia = (query) => {
       // shell), not under the hero — so the real "cards to composer"
       // distance cannot be measured here. What IS measurable and IS the
       // mechanism is the strip's own margin: the band it reserves below
-      // itself. The end-to-end spacing was measured against the real page
-      // separately and is recorded in the module note.
+      // itself. The relative assertion below is what stands in for the
+      // end-to-end distance, which this harness cannot see.
       //
       // The assertion is deliberately relational rather than a pixel value:
       // the space below the strip must exceed the space above it, so the

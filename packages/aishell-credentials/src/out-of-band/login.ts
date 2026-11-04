@@ -12,18 +12,18 @@
  * person there, wait for the cloud to post a credential back. That is
  * {@link startBrowserLogin}, and it binds **its own** port.
  *
- * These were one function, and it was wrong in two ways that only show up when
- * a person takes their time:
+ * These are two operations rather than one, and merging them breaks in two
+ * ways that only show up when a person takes their time:
  *
- *   - **The port was held from the moment the card opened.** The probe binds a
- *     socket to answer its question and now releases it immediately; keeping it
- *     until someone clicked meant anyone who read the card and walked away held
- *     a port for as long as the page lived.
- *   - **The login window started before the person did.** The `login_url` names
- *     the port it was projected for and the service states how long it stays
- *     valid. Both were fixed at probe time, so a card left open for a while
- *     offered a URL that had already expired — and a countdown ran down on a
- *     sign-in nobody had begun.
+ *   - **A shared port would be held from the moment the card opened.** The
+ *     probe binds a socket to answer its question and releases it immediately;
+ *     a port kept until someone clicked would be held for as long as the page
+ *     lived, by anyone who merely read the card.
+ *   - **A login window would start before the person did.** The `login_url`
+ *     names the port it was projected for and the service states how long it
+ *     stays valid. Fixed at probe time, a card left open for a while would
+ *     offer a URL that had already expired — and a countdown would run down on
+ *     a sign-in nobody had begun.
  *
  * So each operation binds what it needs and releases it when its own job ends.
  * The probe's port is closed as soon as the browser has answered; the login's

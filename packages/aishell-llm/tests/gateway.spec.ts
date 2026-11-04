@@ -289,8 +289,9 @@ describe('GatewayAdapter — stream', () => {
       caught = error
     }
     // The class matters, not just the text: `MISSING_CREDENTIAL` names a
-    // configuration fact the user can fix, while `NETWORK_ERROR` names a
-    // transient fault. Asserting on the message alone let a re-wrap through.
+    // configuration fact the user can fix, while `TRANSPORT` names a transient
+    // fault and is retried. Asserting on the message alone lets a re-wrap
+    // through.
     expect(caught).toBeInstanceOf(LlmError)
     expect((caught as LlmError).code).toBe('MISSING_CREDENTIAL')
     // What the message must SAY: the condition the person is in.
@@ -424,7 +425,11 @@ describe('GatewayAdapter — STS token', () => {
 
     fetchMock.mockResolvedValueOnce({
       ok: true,
-      body: sseStream([JSON.stringify({ choices: [{ finish_reason: 'stop' }] }), '[DONE]']),
+      body: sseStream([
+        JSON.stringify({ choices: [{ delta: { content: 'ok' } }] }),
+        JSON.stringify({ choices: [{ finish_reason: 'stop' }] }),
+        '[DONE]',
+      ]),
       text: async () => '',
     })
     for await (const _ of adapter.stream(baseOptions)) { void _ }
@@ -497,7 +502,11 @@ describe('GatewayAdapter — image input', () => {
   function okStream() {
     return {
       ok: true,
-      body: sseStream([JSON.stringify({ choices: [{ finish_reason: 'stop' }] }), '[DONE]']),
+      body: sseStream([
+        JSON.stringify({ choices: [{ delta: { content: 'ok' } }] }),
+        JSON.stringify({ choices: [{ finish_reason: 'stop' }] }),
+        '[DONE]',
+      ]),
       text: async () => '',
     }
   }
@@ -516,6 +525,30 @@ describe('GatewayAdapter — image input', () => {
     expect(parts.some((p: { type: string }) => p.type === 'image_url')).toBe(true)
     expect(parts.find((p: { type: string }) => p.type === 'image_url').image_url.url)
       .toBe('data:image/png;base64,AAECAw==')
+  })
+
+  it('encodes an image whose bytes cross the chunk boundary intact', async () => {
+    // `dataUrl` converts the byte string in fixed chunks rather than one
+    // `String.fromCharCode` per byte. The boundary is where that rewrite can go
+    // wrong — a stray offset drops or duplicates a byte and the base64 is
+    // subtly corrupt, which no round trip through the wire would catch here.
+    // The byte pattern is chosen so a shifted window changes the answer.
+    const byteLength = 0x8000 + 17
+    const { store } = stubAttachments(byteLength)
+    const adapter = makeAdapter({ resolveAttachments: () => store })
+    fetchMock.mockResolvedValueOnce(okStream())
+    for await (const _ of adapter.stream(imageOptions())) { void _ }
+
+    const body = JSON.parse(fetchMock.mock.calls[0]![1].body as string)
+    const parts = body.messages[0].content
+    const url: string = parts.find((p: { type: string }) => p.type === 'image_url').image_url.url
+    const base64 = url.slice('data:image/png;base64,'.length)
+
+    // Decode and compare against the bytes the stub served, so a dropped or
+    // duplicated chunk boundary shows up as a length or content mismatch.
+    const decoded = Buffer.from(base64, 'base64')
+    expect(decoded).toHaveLength(byteLength)
+    expect(decoded).toEqual(Buffer.from(Uint8Array.from({ length: byteLength }, (_, i) => i % 256)))
   })
 
   it('still sends plain-string content for text-only history', async () => {
@@ -579,8 +612,9 @@ describe('GatewayAdapter — image input', () => {
 
   it('does not relabel an attachment-backend failure as a network error', async () => {
     // The attachment read is not transport. If its failure were funnelled
-    // through the fetch catch, a storage error would surface as NETWORK_ERROR
-    // and the real cause would be invisible.
+    // through the fetch catch, a storage error would wear `TRANSPORT` — a code
+    // the retry policy treats as transient — and the real cause would be
+    // invisible while the request was retried for a fault retrying cannot fix.
     const failing = {
       readImageRequest: async () => { throw new Error('keyring unavailable') },
     }
@@ -594,7 +628,10 @@ describe('GatewayAdapter — image input', () => {
     expect(caught).toBeInstanceOf(Error)
     expect((caught as Error).message).toMatch(/keyring unavailable/)
     expect((caught as Error).message).not.toMatch(/request failed/)
-    expect((caught as { code?: string }).code).not.toBe('NETWORK_ERROR')
+    // Not `TRANSPORT`: that code is in the retry policy's eligible set, so a
+    // storage fault wearing it would be retried as a network fault — five more
+    // attempts at something retrying cannot fix.
+    expect((caught as { code?: string }).code).not.toBe('TRANSPORT')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -626,7 +663,11 @@ describe('GatewayAdapter — configuration stays live', () => {
   async function drain(adapter: GatewayAdapter): Promise<void> {
     fetchMock.mockResolvedValueOnce({
       ok: true,
-      body: sseStream([JSON.stringify({ choices: [{ finish_reason: 'stop' }] }), '[DONE]']),
+      body: sseStream([
+        JSON.stringify({ choices: [{ delta: { content: 'ok' } }] }),
+        JSON.stringify({ choices: [{ finish_reason: 'stop' }] }),
+        '[DONE]',
+      ]),
       text: async () => '',
     })
     for await (const _ of adapter.stream(baseOptions)) { void _ }

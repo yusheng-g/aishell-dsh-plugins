@@ -1,10 +1,10 @@
 /**
  * aishell LLM gateway adapter for DSH.
  *
- * Routes model calls through the aishell gateway using direct
- * AK/SK signing (SDK-HMAC-SHA256). No intermediate "config fetch" or API-key
- * exchange — every request (chat + model listing) is signed with the user's
- * AK/SK credentials read from the credential store.
+ * Routes model calls through the aishell gateway using direct AK/SK signing
+ * (SDK-HMAC-SHA256). Every request — chat and model listing alike — is signed
+ * with the user's AK/SK read from the credential store, so there is no API-key
+ * exchange and no separate config fetch between the credential and the call.
  *
  * @module @huaweidevtools/aishell-dsh-llm/adapter
  */
@@ -13,6 +13,7 @@ import {
   LlmAdapter,
   LlmError,
   resolveImageAttachmentAccess,
+  resolveRetryPolicy,
 } from '@deepseek-ai/dsh-llm'
 import type {
   GenerateOptions,
@@ -21,6 +22,7 @@ import type {
   LlmReasoningEffortInfo,
   LlmResolvedModelInfo,
   ModelModality,
+  ResolvedRetryPolicy,
   StreamChunk,
 } from '@deepseek-ai/dsh-llm'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
@@ -42,19 +44,51 @@ import { readStoredPair } from '@huaweidevtools/aishell-dsh-credentials-store/ac
 import { PROVIDER_DISPLAY_NAME } from './provider-name.ts'
 import type { WireModel, WireModelList } from './types.ts'
 
+/**
+ * Retries after the first attempt.
+ *
+ * Five, so a request is tried six times at most. Six requests is the point
+ * where a rate limit that has not cleared is more likely to be a quota than a
+ * burst, and the last delay alone is sixteen seconds.
+ */
+const RETRY_MAX_ATTEMPTS = 5
+
+/**
+ * First backoff delay. The ladder is this value doubled per attempt — 1, 2, 4,
+ * 8, 16 seconds — so the cap below is what fixes the last rung.
+ */
+const RETRY_INITIAL_DELAY_MS = 1_000
+
+/** Cap on one delay. Equal to the fifth rung, so the ladder is exact. */
+const RETRY_MAX_DELAY_MS = 16_000
+
+/**
+ * Failures worth another attempt.
+ *
+ * Transient by definition: a rate limit asks for a later attempt, a server
+ * error and a timeout say nothing about the request, and `EMPTY_RESPONSE` is
+ * documented as safe to repeat because the attempt left nothing durable.
+ *
+ * Absent on purpose: `PROVIDER_ERROR` (a 4xx that is not a rate limit is a
+ * statement about the request — a bad model id, a malformed body — and
+ * repeating it returns the same answer), and `MISSING_CREDENTIAL` /
+ * `INVALID_CREDENTIAL` (a retry cannot conjure a credential).
+ */
+const RETRYABLE_CODES = ['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'EMPTY_RESPONSE'] as const
+
 /** Adapter construction options. */
 export interface GatewayAdapterOptions {
   /**
    * Resolve the current chat API base URL (e.g. `https://openai.aishell.openbuildlab.com/v1`).
    *
-   * A reader, not a value, for the same reason `resolveAttachments` is: this
-   * plugin's whole Config is `Volatile`, so a settings edit is a
-   * volatile-only update. The loader commits such an update into the existing
+   * A reader, not a value, because this plugin's whole Config is `Volatile`: a
+   * settings edit is a volatile-only update that commits into the existing
    * references and returns without re-running `apply()`
-   * (`cordis-plugin-loader/lib/index.js:381-388`), which means the adapter
-   * instance outlives the value it was built with. A captured string would
-   * leave the settings surface showing the new endpoint while requests kept
-   * going to the old one — silently, and for the life of the process.
+   * (`cordis-plugin-loader/lib/index.js:381-388`). The adapter instance
+   * therefore outlives the values it was built with, and a captured string
+   * would leave the settings surface showing the new endpoint while requests
+   * kept going to the endpoint from construction — silently, for the life of
+   * the process.
    */
   readonly resolveBaseUrl: () => string
   /** Credential store for reading AK/SK. */
@@ -104,6 +138,41 @@ function isModelNotFound(text: string): boolean {
 }
 
 /**
+ * Map an HTTP status onto the harness's retryable failure vocabulary.
+ *
+ * ## Why this matters
+ *
+ * `resolveRetryPolicy` decides whether to retry from the **error code**, not
+ * from the status. An adapter that reports every non-2xx as one undifferentiated
+ * code makes the retry policy blind: a 429 and a 401 would look identical, so
+ * either every failure retries or none does.
+ *
+ * ## The mapping
+ *
+ *   - `429` — `RATE_LIMIT`. The one case where the gateway is explicitly
+ *     asking for a later attempt.
+ *   - `5xx` — `SERVER`. A transient upstream fault; the same request may
+ *     succeed.
+ *   - `408` — `TIMEOUT`. The gateway timed out waiting; nothing about the
+ *     request is wrong.
+ *   - everything else — `PROVIDER_ERROR`. A 4xx that is not a rate limit is a
+ *     statement about the request itself (a bad model id, a malformed body, a
+ *     rejected credential), and repeating it produces the same answer.
+ *
+ * `PROVIDER_ERROR` is not in the default retryable set, which is exactly the
+ * intent: refusing to retry a request the provider already said was wrong.
+ *
+ * @param status - the HTTP status of the rejected request.
+ * @returns the code to carry on the `LlmError`.
+ */
+function classifyHttpFailure(status: number): string {
+  if (status === 429) return 'RATE_LIMIT'
+  if (status === 408) return 'TIMEOUT'
+  if (status >= 500 && status <= 599) return 'SERVER'
+  return 'PROVIDER_ERROR'
+}
+
+/**
  * Map the gateway's `modalities` array (e.g. `["text","image"]`) to DSH's
  * `ModelModality` vocabulary. DSH currently defines only `'text' | 'image'`;
  * other modalities (audio, video) are dropped — the gateway still accepts
@@ -129,6 +198,49 @@ export class GatewayAdapter extends LlmAdapter {
     // than repeated: the picker and that row name one route, and two copies
     // of the string is how they drift apart.
     return { id: provider, name: PROVIDER_DISPLAY_NAME }
+  }
+
+  /**
+   * The retry policy this route runs under.
+   *
+   * ## Why the adapter owns it
+   *
+   * The executor (`@deepseek-ai/dsh-llm-retry`, mounted by `dsh-base`) retries
+   * whatever a provider's policy says to retry, and it reads the policy from
+   * the provider registration. Declaring it here is what lets a 429 on this
+   * gateway be retried without retrying a 401 — the previous code reported
+   * every non-2xx as `PROVIDER_ERROR`, which put nothing in the retryable set
+   * and so retried nothing.
+   *
+   * ## The shape
+   *
+   * Five retries after the first attempt, so six requests at most. Delays are
+   * 1, 2, 4, 8 and 16 seconds: `localDelay` computes
+   * `initialDelayMs * 2 ** (retry - 1)` capped at `maxDelayMs`, so the caps and
+   * the initial delay together spell that exact ladder.
+   *
+   * `jitterRatio: 0` is deliberate. Jitter exists to spread a fleet's retries
+   * off one another; this adapter has one client per user, and the countdown
+   * the chat UI renders is the scheduled delay — jitter would make it disagree
+   * with the number the user is told.
+   *
+   * Eligible codes are the transient ones. `PROVIDER_ERROR` is deliberately
+   * absent: a 4xx that is not a rate limit is a statement about the request,
+   * and repeating it produces the same answer. `EMPTY_RESPONSE` is included
+   * because the harness documents it as safe to repeat — the attempt produced
+   * nothing durable.
+   */
+  override providerRetryPolicy(_provider: string): ResolvedRetryPolicy {
+    return resolveRetryPolicy({
+      mode: 'normal',
+      maxRetries: RETRY_MAX_ATTEMPTS,
+      retryableCodes: [...RETRYABLE_CODES],
+      backoff: {
+        initialDelayMs: RETRY_INITIAL_DELAY_MS,
+        maxDelayMs: RETRY_MAX_DELAY_MS,
+        jitterRatio: 0,
+      },
+    }, 'aishell-llm: retry policy')
   }
 
   /**
@@ -337,13 +449,14 @@ export class GatewayAdapter extends LlmAdapter {
    * way.
    *
    * Deliberately the whole image pipeline and nothing else, so `stream` stays
-   * about transport. Ordering matters and mirrors the official adapters:
-   * resolve the attachment service, prepare one request version per retained
-   * image, fail the request if the budget is exceeded (handing
+   * about transport. The ordering is load-bearing and matches the official
+   * adapters: resolve the attachment service, prepare one request version per
+   * retained image, fail the request when the budget is exceeded (handing
    * `dsh-compaction-image-offload` its decision), and only then project the
-   * offloaded occurrences to placeholder text — a mark set by an earlier
-   * request's offload decision, which serialization must replace rather than
-   * look up bytes for.
+   * offloaded occurrences to placeholder text. That projection has to come
+   * last: an offloaded occurrence is one an earlier request decided not to
+   * send, so serialization replaces it with text rather than looking up bytes
+   * that were deliberately never loaded.
    */
   private async buildBody(options: GenerateOptions): Promise<string> {
     if (!historyHasImage(options.messages)) {
@@ -376,11 +489,11 @@ export class GatewayAdapter extends LlmAdapter {
     // raise is already classified (image budget, unprepared reference, missing
     // attachment service) or belongs to the attachment backend that raised it,
     // and none of them is a network failure. Routing them through the transport
-    // catch below would relabel a storage error as NETWORK_ERROR and strand the
-    // offload recovery listener that keys on the code. A throw here still
-    // reaches that listener: the runtime wraps `iterator.next()` — where a
-    // generator body starts — in its own try and turns the throw into a
-    // terminal failure chunk.
+    // catch below would dress a storage error as `TRANSPORT` — retried, and
+    // retrying cannot fix it — and would strand the offload recovery listener,
+    // which keys on the code it was given. A throw here still reaches that
+    // listener: the runtime wraps `iterator.next()` — where a generator body
+    // starts — in its own try and turns the throw into a terminal failure chunk.
     const body = await this.buildBody(options)
 
     let response: Response
@@ -395,9 +508,13 @@ export class GatewayAdapter extends LlmAdapter {
       // original inside "request failed:". Anything that already carries a
       // code keeps it.
       if (error instanceof LlmError) throw error
+      // `TRANSPORT` rather than a locally invented name: it is the code the
+      // harness's retry policy lists for a failed round trip, and it is what
+      // the shipped adapters raise for the same case. A private spelling would
+      // make this route the one place a network fault is not retried.
       throw new LlmError(
         `aishell-llm: request failed: ${error instanceof Error ? error.message : String(error)}`,
-        'NETWORK_ERROR',
+        'TRANSPORT',
       )
     }
 
@@ -406,7 +523,7 @@ export class GatewayAdapter extends LlmAdapter {
       throw new LlmError(
         `aishell-llm: gateway returned ${response.status}: ${text}`
         + await this.unsupportedModelHint(text, options),
-        'PROVIDER_ERROR',
+        classifyHttpFailure(response.status),
         { status: response.status },
       )
     }

@@ -12,14 +12,14 @@
  * does not exist — or says it does not know, which is worse than the truth for
  * a fact this stable.
  *
- * ## Why the text is a list of topics, not an essay
+ * ## Why the text is a list of topics
  *
  * Each topic is one question a user can ask, answered on its own, under its own
- * heading. Growing this file means appending a topic; it must never mean
- * editing an opening sentence that counts them. An early draft opened with
- * "AI Shell has two behaviours worth being able to explain", which made adding
- * a third behaviour a rewrite of the first line rather than an addition at the
- * end.
+ * heading, and nothing in the text counts them. Growth is therefore an append:
+ * a new capability becomes a new heading, and no existing sentence has to be
+ * rewritten to accommodate it. A preamble that stated how many topics there
+ * are would make every addition an edit to the line introducing all of them,
+ * which is the one part of this file that has to stay true as it grows.
  *
  * ## Why the UI facts are stated as facts
  *
@@ -49,14 +49,14 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 /**
  * Position of the handbook in the assembled prompt.
  *
- * A number, not a name, because the framework's placement table is closed:
- * `PromptSectionOrderName` is `keyof` a fixed constant, and there is no slot
- * for product background. `aishell-huaweicloud-docs` documents the same
- * departure at the same kind of position.
+ * A number because the framework's placement table is closed:
+ * `PromptSectionOrderName` is `keyof` a fixed constant, and no entry names
+ * product background. `aishell-huaweicloud-docs` resolves its own position the
+ * same way, one step ahead of this one.
  *
- * 110 puts this immediately after that pointer (100), both inside the empty gap
- * the table leaves between the persona prefix (0) and the first policy (500).
- * The two are one band: read where to look things up, then how this product
+ * 110 puts this immediately after that pointer (100), both inside the gap the
+ * table leaves between the persona prefix (0) and the first policy (500). The
+ * two are one band: read where to look things up, then how this product
  * behaves, then what you are asked to reason about.
  */
 export const HANDBOOK_ORDER = 110

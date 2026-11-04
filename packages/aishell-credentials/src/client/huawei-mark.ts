@@ -52,10 +52,12 @@ const CHIP_STYLE_KEY = `${PLUGIN_ID}/chip-hover`
  * a disposer that removes the tag, and the `data-plugin` markers so
  * `removeOwnedStyles` can also reach it. The disposer is what makes a reload
  * pick up an edited rule — the fiber tears down, the tag goes, and the next
- * materialization writes the new text. A module-level install with an id guard
- * fails exactly there: the tag outlives the module (the loader only sweeps
- * `data-plugin` tags), the guard then sees it and returns, and the old CSS
- * stays in force for the life of the page.
+ * materialization writes the new text.
+ *
+ * A module-level install guarded by an id cannot do that: the tag outlives the
+ * module because the loader sweeps only `data-plugin` tags, so the guard finds
+ * it on the next materialization and returns, and the page keeps the rule from
+ * before the edit for its whole life.
  *
  * Call once from `apply()`, not from the components: the rule is shared by
  * both chips (they carry the same `CHIP_CLASS`), so one sheet serves them and

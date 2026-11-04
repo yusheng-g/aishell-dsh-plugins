@@ -113,6 +113,7 @@ describe('translate — tool calls', () => {
 describe('translate — usage + finish', () => {
   it('maps usage fields including reasoning tokens', async () => {
     const chunks: string[] = [
+      JSON.stringify({ choices: [{ delta: { content: 'hello' } }] }),
       JSON.stringify({ choices: [{ finish_reason: 'stop' }] }),
       JSON.stringify({ usage: { prompt_tokens: 17, completion_tokens: 954, total_tokens: 971, completion_tokens_details: { reasoning_tokens: 922 } } }),
       '[DONE]',
@@ -135,6 +136,7 @@ describe('translate — usage + finish', () => {
 describe('translate — finish reasons', () => {
   it('maps length → max-tokens', async () => {
     const chunks: string[] = [
+      JSON.stringify({ choices: [{ delta: { content: 'cut off' } }] }),
       JSON.stringify({ choices: [{ finish_reason: 'length' }] }),
       '[DONE]',
     ]
@@ -143,9 +145,45 @@ describe('translate — finish reasons', () => {
   })
 
   it('defaults to stop when no finish_reason', async () => {
-    const chunks: string[] = ['[DONE]']
+    const chunks: string[] = [
+      JSON.stringify({ choices: [{ delta: { content: 'ok' } }] }),
+      '[DONE]',
+    ]
     const out = await collect(payloads(chunks))
     expect((lastChunk(out) as Extract<StreamChunk, { type: 'finish' }>).reason).toEqual({ kind: 'stop' })
+  })
+})
+
+describe('translate — an empty stream is a failure, not a silent turn', () => {
+  // A gateway that drops the upstream connection mid-turn, or a proxy that
+  // replaces the body, can settle the SSE stream cleanly with nothing in it.
+  // Reporting that as `finish: stop` hands the caller an empty turn it has no
+  // reason to question, and the retry path never sees a failure.
+  it('fails a stream that carries only [DONE]', async () => {
+    await expect(collect(payloads(['[DONE]']))).rejects.toThrow(/no content/)
+  })
+
+  it('fails a stream that carries only usage', async () => {
+    // Usage alone is the shape a truncated body is most likely to leave: the
+    // gateway already accounted for the tokens it did not deliver.
+    const chunks = [
+      JSON.stringify({ usage: { prompt_tokens: 10, completion_tokens: 0 } }),
+      '[DONE]',
+    ]
+    await expect(collect(payloads(chunks))).rejects.toThrow(/no content/)
+  })
+
+  it('fails a stream that carries only a clean finish reason', async () => {
+    const chunks = [JSON.stringify({ choices: [{ finish_reason: 'stop' }] }), '[DONE]']
+    await expect(collect(payloads(chunks))).rejects.toThrow(/no content/)
+  })
+
+  it('does not override a specific finish reason', async () => {
+    // A `max-tokens` or error finish already says what happened; replacing it
+    // with EMPTY_RESPONSE would trade a specific diagnosis for a vaguer one.
+    const chunks = [JSON.stringify({ choices: [{ finish_reason: 'length' }] }), '[DONE]']
+    const out = await collect(payloads(chunks))
+    expect((lastChunk(out) as Extract<StreamChunk, { type: 'finish' }>).reason).toEqual({ kind: 'max-tokens' })
   })
 })
 

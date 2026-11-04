@@ -202,15 +202,15 @@ interface SaveResult {
  * answer from the same endpoint (profile: `GET /v3/projects`, with the account
  * name read best-effort from `/v3/auth/domains`).
  *
- * ## Why not a local domains-only call
+ * ## Why the shared verifier rather than a narrower call
  *
- * This used to call `/v3/auth/domains` directly, because the only fact this
- * route needed was the account name shown in the composer chip. That made it a
- * second, narrower notion of validity: `/v3/projects` rejects a credential with
- * no visible project, while `/v3/auth/domains` accepts it — so the form said
- * "saved" for credentials the tools would then refuse. One verifier removes
- * that gap, and the project list it returns is exactly what a caller needs
- * before planning a deployment.
+ * The form's own question is "is this pair valid", and the answer has to agree
+ * with the one the tools get — otherwise it accepts credentials the tools then
+ * refuse. A narrower check would do exactly that: `/v3/projects` rejects a
+ * credential with no visible project, while a domains-only call accepts it, so
+ * the form would say "saved" for a pair that fails on the first real call. One
+ * verifier removes that gap, and the project list it returns is what a caller
+ * needs before planning a deployment anyway.
  *
  * ## The region
  *
@@ -247,10 +247,32 @@ function jsonError(status: number, message: string): Response {
   return Response.json({ ok: false, error: message }, { status })
 }
 
-/** Read a bounded JSON object body, or throw a user-readable message. */
+/**
+ * Read a bounded JSON object body, or throw a user-readable message.
+ *
+ * ## Why the bound is checked before the read finishes
+ *
+ * The body is drained first and measured after, which is the only order the
+ * `Request` API allows: it exposes no streaming reader for a buffered route.
+ * That means the bound cannot prevent the memory a large body costs — it stops
+ * a hostile body from being *parsed* and from reaching any code that assumes a
+ * credential, which is what it is for here. The transport's own request cap is
+ * the memory bound; this one guards the next step.
+ *
+ * ## Why bytes and not `text.length`
+ *
+ * `text.length` counts UTF-16 code units, so a body of three-byte characters
+ * measures a third of its real size and slips under a bound it should not. The
+ * limit is stated in bytes, so it is compared in bytes.
+ *
+ * @param request - the buffered request.
+ * @returns the parsed object.
+ * @throws when the body is too large, is not JSON, or is not an object.
+ */
 async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
   const text = await request.text()
-  if (text.length > MAX_BODY_BYTES) throw new Error('Request body too large.')
+  const bytes = new TextEncoder().encode(text).length
+  if (bytes > MAX_BODY_BYTES) throw new Error('Request body too large.')
   let parsed: unknown
   try {
     parsed = JSON.parse(text)
@@ -362,8 +384,22 @@ export function createCredentialRoutes(deps: CredentialRoutesDeps): {
     },
 
     // Fetch routes have no DELETE, so clearing is a POST.
+    //
+    // The store's delete can refuse — a locked keyring rejects deletes, and an
+    // unreadable encrypted file cannot be rewritten — and a refusal means the
+    // credential is still there. Letting that escape would reach the browser as
+    // a transport failure with no body, and the card would report "could not
+    // reach the host" over a credential that is still stored. So it is caught
+    // and answered as a refusal: the status is left alone (it still says
+    // `configured`), and the message says what happened.
     clear: (): Promise<Response> => {
-      clearCredentials(store)
+      try {
+        clearCredentials(store)
+      } catch (error) {
+        const message = `Could not clear the stored credentials: ${error instanceof Error ? error.message : String(error)}`
+        recordStatus([{ op: 'set', path: ['lastError'], value: message }])
+        return Promise.resolve(jsonError(500, message))
+      }
       recordStatus([
         { op: 'set', path: ['credentialsStored'], value: false },
         { op: 'unset', path: ['accessKeyIdHint'] },
@@ -451,6 +487,43 @@ export function apply(ctx: Context, config: Config): void {
     }
   }
 
+  /**
+   * Answer one form request, named by the token in the body.
+   *
+   * The cancel and confirm routes differ only in which outcome they record, so
+   * they share this. Both need the same three things, and each is a failure
+   * this has to get right:
+   *
+   *   - **The body is read defensively.** A malformed one earns a `400` rather
+   *     than an exception, so the browser always receives JSON it can render.
+   *   - **The token decides which request is answered.** The browser can
+   *     deliver a stale answer after a reconnect, and settling whichever
+   *     request happens to be pending would end a form the person is looking
+   *     at — or, worse, tell a model the user declined something they did not.
+   *   - **An unmatched token is not an error.** The request it named is
+   *     already gone; there is nothing to do and the browser needs no message.
+   *
+   * @param kind - the outcome to record against the named request.
+   * @returns the route handler.
+   */
+  const settleByToken = (kind: FormOutcome['kind']) =>
+    async (request: Request): Promise<Response> => {
+      let body: unknown
+      try {
+        body = await request.json()
+      } catch {
+        return jsonError(400, 'Request body is not valid JSON.')
+      }
+      const token = (body as { token?: unknown } | null | undefined)?.token
+      if (typeof token !== 'string' || token === '') {
+        return jsonError(400, 'token is required.')
+      }
+      if (pendingForm !== undefined && pendingForm.request.token === token) {
+        settleFormRequest({ kind }, pendingForm)
+      }
+      return Response.json({ ok: true })
+    }
+
   /** Apply one batch of ops to the mirror. */
   const mirrorOps = (ops: readonly StatusOp[]): void => {
     for (const op of ops) {
@@ -502,9 +575,8 @@ export function apply(ctx: Context, config: Config): void {
   })
 
   // Re-derives `credentialsStored` and `accessKeyIdHint` from the store: on
-  // boot, on a timer, and on every GET. Replaces the old one-shot else-if boot
-  // check, which could not see credentials written after boot and never
-  // reached its verify branch on the boot where `credentialsStored` flipped.
+  // boot, on a timer, and on every GET. The re-reads are what let a credential
+  // written while the process runs reach the UI without a restart.
   const reconciler = createCredentialReconciler({
     verify: verifyCredentials,
     recordStatus,
@@ -515,17 +587,14 @@ export function apply(ctx: Context, config: Config): void {
 
   // ── The credential form ──────────────────────────────────────────────────
   //
-  // The form is opened by the chips, from the browser. Nothing on the host side
-  // pushes it open any more: there is no tool call that blocks waiting for
+  // The form is opened by the chips, from the browser, and nothing on the host
+  // side pushes it open. There is no tool call that blocks waiting for
   // credentials, so there is no request to mirror and nothing to settle.
   //
-  // What used to be here was that channel — an `aishell/credential-request`
-  // event, a settle callback that handed the collected pair back to the waiting
-  // call, and a `credentialRequestSession` status field the browser watched.
-  // All of it existed to bridge a tool call to a browser form. Its only
-  // producer was the MCP client plugin, which no longer exists, so the whole
-  // path was dead — and dead paths that carry secrets are worse than dead code:
-  // they are the shape of a future leak. Removed rather than left dormant.
+  // That single direction is deliberate. A host-to-browser request channel
+  // would carry secrets across a boundary that exists only to serve a call
+  // nobody makes, and a dormant path that carries secrets is worse than absent
+  // code: it is the shape of a future leak, with no caller to keep it correct.
 
   // One registration per path: the route registry keys on the path and holds a
   // method set, so GET and POST on the same path must share one entry. The GET
@@ -570,53 +639,18 @@ export function apply(ctx: Context, config: Config): void {
     path: CANCEL_PATH,
     methods: ['POST'],
     requestBody: 'buffered',
-    fetch: async (request: Request): Promise<Response> => {
-      let body: unknown
-      try {
-        body = await request.json()
-      } catch {
-        return Response.json({ ok: false, error: 'Request body is not valid JSON.' }, { status: 400 })
-      }
-      const token = (body as { token?: unknown } | null | undefined)?.token
-      if (typeof token !== 'string' || token === '') {
-        return Response.json({ ok: false, error: 'token is required.' }, { status: 400 })
-      }
-      // Only the request the token names is settled. A cancel for a form that
-      // has already been superseded must not end the one the person is
-      // currently looking at — the browser can deliver them out of order after
-      // a reconnect.
-      if (pendingForm !== undefined && pendingForm.request.token === token) {
-        settleFormRequest({ kind: 'cancelled' }, pendingForm)
-      }
-      return Response.json({ ok: true })
-    },
+    fetch: settleByToken('cancelled'),
   }), 'aishell-credentials: cancel route')
 
   // Confirming credentials already stored. Settles as `submitted`, not
   // `cancelled`: the person did not decline, they confirmed an account the
   // store already holds, and the tool that asked re-reads and verifies it on
-  // waking. Token-checked for the same reason the cancel route is — the
-  // browser can deliver an answer for a form that has since been superseded.
+  // waking.
   ctx.effect(() => ctx.connection.fetch.register({
     path: CONFIRM_PATH,
     methods: ['POST'],
     requestBody: 'buffered',
-    fetch: async (request: Request): Promise<Response> => {
-      let body: unknown
-      try {
-        body = await request.json()
-      } catch {
-        return Response.json({ ok: false, error: 'Request body is not valid JSON.' }, { status: 400 })
-      }
-      const token = (body as { token?: unknown } | null | undefined)?.token
-      if (typeof token !== 'string' || token === '') {
-        return Response.json({ ok: false, error: 'token is required.' }, { status: 400 })
-      }
-      if (pendingForm !== undefined && pendingForm.request.token === token) {
-        settleFormRequest({ kind: 'submitted' }, pendingForm)
-      }
-      return Response.json({ ok: true })
-    },
+    fetch: settleByToken('submitted'),
   }), 'aishell-credentials: confirm route')
 
   // Environment prefills for the form. Read once per open, never persisted:

@@ -154,9 +154,10 @@ export function requireRequestImage(images: RequestImages, ref: ImageAttachmentR
  * Replace every offloaded occurrence with its placeholder text.
  *
  * The durable `offloaded` mark is a surface fact shared by all routes; only
- * the placeholder wording is route-owned. Request assembly does not do this
- * for adapters, so an adapter that skips it would send an image whose bytes
- * it deliberately never loaded.
+ * the placeholder wording is route-owned. Request assembly leaves this to the
+ * adapter, so skipping it would send an image whose bytes this route
+ * deliberately never loaded — an empty `image_url` rather than the text that
+ * explains where it went.
  *
  * @param messages - complete request history.
  * @param resolveAccess - execution-world path resolver, when one is available.

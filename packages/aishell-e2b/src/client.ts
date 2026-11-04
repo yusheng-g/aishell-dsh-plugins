@@ -26,10 +26,9 @@ import type { SandboxKeySource } from './sandbox-key.ts'
 /**
  * How many pages of a list response to follow before giving up.
  *
- * The gateway pages at 100 and reports more with a cursor, so this is a bound
- * of 1000 sandboxes. It exists to stop a filter that matches nothing from
- * walking an entire account one page at a time; no deployment this plugin is
- * used against should reach it.
+ * Bounds one listing at 1000 sandboxes. A filter that matches nothing would
+ * otherwise walk an entire account one page at a time; no deployment this
+ * plugin is used against should reach the cap.
  */
 const MAX_LIST_PAGES = 10
 
@@ -115,6 +114,47 @@ export class SandboxClient {
   }
 
   /**
+   * Walk the sandbox listing, following the pagination cursor.
+   *
+   * ## Why it follows the cursor
+   *
+   * The gateway pages at 100 and reports more with a cursor. A single page is
+   * enough for the common case and wrong for a busy account — and wrong in the
+   * direction that matters: the caller is told "these are all of them" when
+   * they are the first hundred, and a metadata search for one specific sandbox
+   * reports "none" because that sandbox happens to be on a later page.
+   *
+   * ## Why the bound and the sequential awaits
+   *
+   * `MAX_LIST_PAGES` caps a filter that matches nothing, which would otherwise
+   * walk the whole account one page at a time. The awaits are sequential by
+   * necessity: each page's cursor comes from the previous response, so the
+   * pages cannot be requested together.
+   *
+   * Shared by both listing calls so the two cannot drift in either respect.
+   *
+   * @param apiKey - the key to present.
+   * @param query - the SDK query, when one narrows the listing.
+   * @returns every row the walk collected.
+   */
+  private async collectPages(
+    apiKey: string,
+    query: { readonly query?: { readonly metadata: Record<string, string> } },
+  ): Promise<Awaited<ReturnType<ReturnType<typeof Sandbox.list>['nextItems']>>> {
+    const paginator = Sandbox.list({
+      apiKey,
+      domain: this.options.resolveDomain(),
+      requestTimeoutMs: this.options.resolveRequestTimeoutMs(),
+      ...query,
+    })
+    const collected: Awaited<ReturnType<typeof paginator.nextItems>> = []
+    for (let page = 0; page < MAX_LIST_PAGES && paginator.hasNext; page += 1) {
+      collected.push(...await paginator.nextItems())
+    }
+    return collected
+  }
+
+  /**
    * Find the sandboxes carrying one metadata pair.
    *
    * The SDK encodes the pair into the `metadata` query parameter and the
@@ -137,24 +177,7 @@ export class SandboxClient {
     metadata: Record<string, string>,
     signal: AbortSignal | undefined,
   ): Promise<Array<{ sandboxId: string, state: string }>> {
-    const domain = this.options.resolveDomain()
-    const requestTimeoutMs = this.options.resolveRequestTimeoutMs()
-    const items = await this.runWithKeyRefresh(signal, async (apiKey) => {
-      const paginator = Sandbox.list({ apiKey, domain, requestTimeoutMs, query: { metadata } })
-      const found: Awaited<ReturnType<typeof paginator.nextItems>> = []
-      // Bounded: a filter that matches nothing across many pages would
-      // otherwise walk the whole account. Ten pages is far past any account
-      // this plugin is used against, and the cap reports nothing rather than
-      // hanging.
-      //
-      // The awaits are sequential by necessity, not by oversight: each page's
-      // cursor is read from the previous response, so the pages cannot be
-      // requested together.
-      for (let page = 0; page < MAX_LIST_PAGES && paginator.hasNext; page += 1) {
-        found.push(...await paginator.nextItems())
-      }
-      return found
-    })
+    const items = await this.runWithKeyRefresh(signal, apiKey => this.collectPages(apiKey, { query: { metadata } }))
     return items.map(item => ({ sandboxId: item.sandboxId, state: item.state }))
   }
 
@@ -175,18 +198,7 @@ export class SandboxClient {
     startedAt: string
     endAt: string
   }>> {
-    const domain = this.options.resolveDomain()
-    const requestTimeoutMs = this.options.resolveRequestTimeoutMs()
-    const items = await this.runWithKeyRefresh(signal, async (apiKey) => {
-      const paginator = Sandbox.list({ apiKey, domain, requestTimeoutMs })
-      const all: Awaited<ReturnType<typeof paginator.nextItems>> = []
-      // Sequential for the same reason the metadata search is: each page's
-      // cursor comes from the previous response.
-      for (let page = 0; page < MAX_LIST_PAGES && paginator.hasNext; page += 1) {
-        all.push(...await paginator.nextItems())
-      }
-      return all
-    })
+    const items = await this.runWithKeyRefresh(signal, apiKey => this.collectPages(apiKey, {}))
     return items.map(item => ({
       sandboxId: item.sandboxId,
       templateId: item.templateId,

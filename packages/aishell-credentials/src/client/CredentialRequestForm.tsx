@@ -15,19 +15,17 @@
  *     `aishell__auth`; `退出` clears the credential.
  *   - **Not signed in** — both ways to obtain a credential, side by side.
  *
- * An earlier version spread this across four pages (`choose` / `manual` /
- * `waiting` plus a "deciding" state) and moved between them as the probe
- * answered. The pages were the same card wearing different hats — the person
- * sees one panel either way — and the transitions were visible: fields appeared
- * and were replaced a moment later. One upright card with a button that reports
- * its own state is both smaller and calmer.
+ * One panel with a button that reports its own state, rather than a page per
+ * step. The person sees one card either way, so separate pages would be the
+ * same layout repeated — and the transitions between them would be visible:
+ * fields appearing and being replaced a moment later as the probe answered.
  *
  * ## Why the browser route reports itself in place
  *
  * The button is the status: `checking` while the probe runs, `login` once it
  * passes, `unsupported` when it fails, `cancel` while a login is in flight with
- * the countdown beside it. A separate page for "waiting" was a second layout to
- * keep in step with the first for no gain.
+ * the countdown beside it. A separate "waiting" page would be a second layout
+ * to keep in step with this one, for no gain.
  *
  * @module @huaweidevtools/aishell-dsh-client-credentials/client/CredentialRequestForm
  */

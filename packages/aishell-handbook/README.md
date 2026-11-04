@@ -40,13 +40,16 @@ user's actual question.
 The full text lives in [`src/prompt.ts`](src/prompt.ts); the block above is its
 shape, not its wording.
 
-## Why a list of topics, not an essay
+## Why a list of topics
 
-Each topic is one question a user can ask, answered under its own heading.
-Growing this package means **appending a topic** — never editing an opening
-sentence that counts them. An earlier draft opened with "AI Shell has two
-behaviours worth being able to explain", which made a third behaviour a rewrite
-of the first line. `tests/handbook.spec.ts` fails on that shape coming back.
+Each topic is one question a user can ask, answered under its own heading, and
+nothing in the text counts them. Growing this package is therefore an append: a
+new capability becomes a new heading, and no existing sentence has to be
+rewritten to accommodate it.
+
+A preamble stating how many topics there are would make every addition an edit
+to the line introducing all of them — the one part of the file that has to stay
+true as it grows. `tests/handbook.spec.ts` fails on that shape.
 
 ## Why the UI facts are stated as facts
 

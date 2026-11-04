@@ -123,13 +123,36 @@ function describeInfo(info: Awaited<ReturnType<Sandbox['getInfo']>>): SandboxDes
   }
 }
 
-/** How much of a command's output a result carries before it is elided. */
+/**
+ * How much of a command's output a result carries before it is elided.
+ *
+ * Counted in code points, which is what a reader means by "characters" and what
+ * the context budget is actually spent in. A UTF-16 code unit is a third of the
+ * cost for a three-byte character, so measuring in units would let 30 000 CJK
+ * characters through as 90 KB of text.
+ */
 const OUTPUT_LIMIT = 30_000
 
-/** Keep a stream useful without letting one command flood the context. */
+/**
+ * Keep a stream useful without letting one command flood the context.
+ *
+ * Truncation walks code points rather than slicing at a unit index: a slice at
+ * an odd offset inside a surrogate pair leaves a lone surrogate, which is not
+ * valid text and renders as a replacement character at the cut.
+ *
+ * @param text - the stream as received.
+ * @returns the text, and whether any of it was dropped.
+ */
 function clip(text: string): { readonly text: string, readonly truncated: boolean } {
+  // A string can only exceed the limit in code points if it exceeds it in code
+  // units, so the cheap check settles the common case.
   if (text.length <= OUTPUT_LIMIT) return { text, truncated: false }
-  return { text: text.slice(0, OUTPUT_LIMIT), truncated: true }
+  // Surrogate pairs make the two counts differ, and only the code-point count
+  // decides. Iterating the string yields code points, so it is the count a
+  // person would give — and slicing that array cannot split a pair.
+  const points = [...text]
+  if (points.length <= OUTPUT_LIMIT) return { text, truncated: false }
+  return { text: points.slice(0, OUTPUT_LIMIT).join(''), truncated: true }
 }
 
 /**

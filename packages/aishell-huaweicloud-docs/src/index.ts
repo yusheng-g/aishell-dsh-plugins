@@ -22,13 +22,13 @@
  * ## Where it sits in the prompt
  *
  * Early: immediately after the deployment persona prefix, ahead of every policy
- * and tool section. Background knowledge is worth reading before the model
- * starts planning — it should know where to look things up, not discover it
- * once it has reached the tool list.
+ * and tool section. Background knowledge belongs before the model starts
+ * planning — it should know where to look things up, not discover it once it has
+ * reached the tool list.
  *
- * Measured, not asserted — mounting this plugin against the real `SystemPrompt`
- * service renders, in order: `harness:identity`, the persona prefix, this
- * section, then the policy and tool slots, then the persona suffix.
+ * Measured against the real `SystemPrompt` service, the assembled prompt reads
+ * `harness:identity`, the persona prefix, this section, then the policy and
+ * tool slots, then the persona suffix.
  *
  * @module @huaweidevtools/aishell-dsh-huaweicloud-docs
  */
@@ -43,18 +43,18 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 /**
  * Position of the documentation pointer in the assembled prompt.
  *
- * A number, not a name, because the framework's placement table is closed:
- * `PromptSectionOrderName` is `keyof` a fixed constant, and
- * `getSectionOrder('HUAWEICLOUD_DOCS')` would return `undefined` — there is no
- * slot for product-domain background. Every shipped plugin reads a name from
- * that table, so this is the one place this package departs from them.
+ * A number rather than one of the framework's named slots, because its
+ * placement table is closed: `PromptSectionOrderName` is `keyof` a fixed
+ * constant, so `getSectionOrder('HUAWEICLOUD_DOCS')` returns `undefined` —
+ * there is no slot for product-domain background.
  *
- * The table's own entries leave the gap between the persona prefix (0) and the
- * first policy (500) empty, and 100 sits inside it. Note that "ahead of the
- * persona" would be wrong as well as worse: the persona opens at 0, so the only
- * order that precedes it is a negative one — before `harness:identity` at
- * -1000, i.e. before the prompt has said what it is. 100 puts this after the
- * persona and before anything the model is asked to reason about.
+ * The table leaves the gap between the persona prefix (0) and the first policy
+ * (500) empty, and 100 sits inside it. The two orders that bracket that gap are
+ * the only two that exist: below 0 is before the persona opens, which is before
+ * `harness:identity` at -1000 — ahead of the prompt having said what it is —
+ * and at or above 500 is inside the policy band, where background reads as an
+ * instruction. 100 puts this after the persona opens and before anything the
+ * model is asked to reason about.
  */
 export const HUAWEICLOUD_DOCS_ORDER = 100
 
@@ -67,8 +67,8 @@ export const DOCS_INDEX_URL = 'https://support.huaweicloud.com/llms.txt'
 /**
  * What the model reads.
  *
- * The last sentence is the load-bearing one: a model asked about a product's
- * quotas or billing will otherwise answer from memory, and those numbers move
+ * The last sentence carries the weight: a model asked about a product's quotas
+ * or billing answers from memory unless told not to, and those numbers move
  * between releases. Naming the authority is what makes the pointer worth
  * carrying.
  */

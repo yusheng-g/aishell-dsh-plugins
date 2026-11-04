@@ -1,12 +1,11 @@
 /**
- * Write-failover wrapper — covers the failure class the construction-time
- * probe chain cannot see.
+ * Write-failover wrapper — covers the failure class a construction-time probe
+ * cannot see.
  *
  * {@link createCredentialsStore} picks a backend by probing at construction
  * time, but the highest-priority backend (the OS keyring) can pass that probe
- * and still reject every real write: a locked GNOME keyring collection reads
- * as `null` (the probe's getPassword does not throw) while setPassword fails.
- * Measured on an isolated D-Bus session:
+ * and still reject every real write: a locked GNOME keyring collection reads as
+ * `null` and its `setPassword` fails. Measured on an isolated D-Bus session:
  *
  * - locked collection, no default alias — read 5 ms → null; write 5 ms →
  *   "Couldn't access platform storage: Secret Service: no result found"
@@ -17,10 +16,9 @@
  * So the write path needs its own fallback chain, and it must be sticky: a
  * locked keyring fails every write, so retrying it per call would surface the
  * same error (or the same prompt) once per account a save writes. Deletes trip
- * the same failover: a locked collection rejects them with the same error, and
- * the save route (delete old set → write new set) deletes first — without
- * this, a locked keyring would fail the save before the write failover ever
- * engages.
+ * the same failover — a locked collection rejects them with the same error, and
+ * the save route deletes the old set before writing the new one, so without
+ * this a locked keyring would fail the save before the write failover engaged.
  *
  * ## Which copy wins
  *
@@ -46,11 +44,11 @@
  * A successful primary write or delete clears both the fallback value and the
  * tombstone, handing authority back to the keyring.
  *
- * Recording deletion this way — rather than marking accounts "stale" on every
- * failover write — keeps the value and its shadow in one place. A mark set by a
- * write would have to be cleared in lockstep with the value, and a mark left
- * behind after its value was gone would make a perfect keyring credential read
- * as *absent* rather than merely stale.
+ * The alternative — marking accounts "stale" on every failover write — would
+ * spread one fact across two records: the mark would have to be cleared in
+ * lockstep with the value, and a mark left behind after its value was gone
+ * would make a perfect keyring credential read as *absent* rather than merely
+ * stale. Keeping the shadow in one place avoids that state entirely.
  *
  * ## Why the record is persisted, not held in memory
  *
@@ -67,8 +65,8 @@
  * tombstone). On a machine whose keyring has never failed the fallback has
  * written nothing, so its file does not exist and both lookups are
  * sub-millisecond `existsSync` misses (measured 0.02-0.4 ms). Where a fallback
- * file does exist, each lookup decrypts it — the read-through this replaced
- * already paid one decrypt per miss.
+ * file does exist, each lookup decrypts it — one decrypt per miss, which is what
+ * a read-through cache would cost anyway.
  *
  * The fallback is built on the first read rather than the first failed write,
  * which a machine with a working keyring pays once per store: ~97 ms, almost
@@ -115,9 +113,9 @@ export interface FailoverStoreOptions {
  *
  * Stickiness is per instance, not per process: each plugin that consumes
  * credentials builds its own store, so one instance failing over does not stop
- * another from trying the primary. That is intended — the flag only exists to
+ * another from trying the primary. That is intentional — the flag exists to
  * avoid re-hitting a primary already known to be unwritable from *this* store,
- * and a second instance's attempt is one probe rather than a policy decision.
+ * so a second instance's attempt is one probe rather than a policy decision.
  * Correctness across instances comes from the persisted record, not the flag.
  *
  * Constructed by {@link createCredentialsStore} around a KeyringBackend whose
@@ -201,9 +199,9 @@ export class FailoverStore implements CredentialsStore {
       return
     }
     // The keyring took the write, so it is authoritative for this account
-    // again: drop whatever an earlier failed-over session left in the fallback
-    // — a value, which would otherwise be read in preference to this write, or
-    // a tombstone, which would hide it. Best-effort: failing this cleanup must
+    // again: drop whatever a failed-over session left in the fallback — a
+    // value, which would otherwise be read in preference to this write, or a
+    // tombstone, which would hide it. Best-effort: failing this cleanup must
     // not fail a save that already succeeded.
     try {
       this.fallbackStore.delete(account)

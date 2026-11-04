@@ -6,23 +6,10 @@
  * `Map` and are lost when the process exits — durable enough for a single
  * DSH session, not for persistence.
  *
- * Callers never select this directly; {@link createCredentialsStore} falls
- * back to it when {@link KeyringBackend} cannot initialize.
- *
- * ## Why the shared instance is not this class's business
- *
- * Each plugin that stores credentials calls `createCredentialsStore()` for
- * itself — four of them — and every call constructs a fresh backend. That is
- * harmless for the keyring and the encrypted file, which are process-external
- * and therefore shared by construction, but a private `Map` is not: without
- * the sharing below, the plugin that saved a credential and the plugin that
- * read it would be looking at different maps, and the second would report
- * "not authenticated" on a machine where the person had just authenticated.
- *
- * The sharing lives in {@link sharedMemoryBackend} rather than in this class
- * so that `new MemoryBackend()` keeps producing an independent store. Tests
- * rely on that — a spec constructing one expects it to start empty, and a
- * singleton class would leak state between spec files.
+ * Two exports, and the difference between them is who shares what:
+ * {@link MemoryBackend} is an independent store, and
+ * {@link sharedMemoryBackend} is the one instance every caller in the process
+ * resolves to. Its docstring carries the reasoning.
  */
 
 import type { CredentialsStore, CredentialsStoreConfig } from '../index.ts'
@@ -55,26 +42,28 @@ export class MemoryBackend implements CredentialsStore {
 }
 
 /**
- * The one memory backend the factory hands to every caller in this process.
+ * The one memory backend every caller in this process resolves to.
  *
- * ## Why a module-level instance and not a class singleton
+ * ## Why the factory shares an instance
  *
- * `createCredentialsStore()` is called once per plugin — four of them — and
- * the memory backend is the only one of the three that is not shared by
- * construction. The keyring is a daemon and the encrypted file is a path, so
- * two callers reaching either are reading the same bytes; two `Map`s are not.
- * Without this, a machine with no keyring would have one plugin storing a
- * credential and another unable to see it.
+ * Every plugin that stores credentials calls `createCredentialsStore()` for
+ * itself — four of them — and each call resolves a backend. The keyring is a
+ * daemon and the encrypted file is a path, so two callers reaching either read
+ * the same bytes by construction. A `Map` is not: with a fresh one per call,
+ * the plugin that saved a credential and the plugin that reads it would be
+ * looking at different maps, and the second would report "not authenticated"
+ * on a machine where the person had just authenticated.
  *
- * Held here rather than on the class so `new MemoryBackend()` stays
- * independent, which the specs depend on.
+ * The sharing lives here rather than in {@link MemoryBackend} so that
+ * `new MemoryBackend()` still produces an independent store, which is what the
+ * specs rely on: a spec that constructs one expects it to start empty, and a
+ * singleton class would leak state between spec files.
  *
- * ## Why the lazily-created shape
+ * ## Why it is created on first use
  *
- * The instance is created on first use rather than at module load, so
- * importing this module has no effect a test has to account for — the specs
- * that swap the keyring module in and out must not leave a populated store
- * behind.
+ * Creating it at module load would make importing this module mutate state a
+ * test then has to account for. Lazy creation keeps the import inert, so a spec
+ * that swaps the keyring module in and out leaves no store behind.
  *
  * @param config - forwarded on first construction only; later callers reuse
  *   the instance, since the memory backend keeps nothing config decides.

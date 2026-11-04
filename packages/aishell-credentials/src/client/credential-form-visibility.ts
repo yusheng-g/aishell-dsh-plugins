@@ -8,20 +8,16 @@
  *
  * ## One way the form comes up
  *
- * A chip opens it. That is the whole model.
- *
- * There used to be a second source — the Host publishing which session had a
- * tool call blocked on credentials — and this module reconciled the two, with
- * rules about which one owned the form and how a takeover republished the
- * interaction. That request channel is gone: no tool call blocks on credentials
- * any more, so a Host request cannot arrive, and every rule about outranking
- * one describes a situation that cannot happen.
- *
- * The rules that remain are the ones a single door needs:
+ * A chip opens it, and that is the whole model. Every rule here exists to serve
+ * that single door:
  *
  *   - An open while the form is already up is a no-op. Publishing a second
  *     interaction would remount the component and discard what was typed.
  *   - A close, or a dispose, withdraws it, and the ordinary composer comes back.
+ *
+ * No other producer exists, so no rule is needed for one. A second source would
+ * need rules about which owns the form and how a takeover republishes it — and
+ * those rules would be describing a situation the system cannot reach.
  *
  * ## Why a closure and not a class
  *
@@ -73,8 +69,8 @@ export interface CredentialFormVisibility {
    *     thing (one login at a time, one credential store), so publishing a
    *     second card would give two conversations a live form over one store.
    *     Moving the person to the card they already have is the honest answer,
-   *     and it is also what makes the chip work after a conversation switch:
-   *     refusing used to leave every later click doing nothing until a reload.
+   *     and it is what keeps the chip alive across a conversation switch: the
+   *     card is still on screen, just not in the conversation that was clicked.
    *
    * @param sessionId - the conversation the person is acting in.
    */

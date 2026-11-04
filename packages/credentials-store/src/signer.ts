@@ -58,6 +58,47 @@ function sdkTimestamp(): string {
 }
 
 /**
+ * Code-unit comparison — the order the signing specification requires.
+ *
+ * Exported because it is the part of signing that is checkable without a
+ * signature: everything downstream of it is a hash, so a test that compares two
+ * signatures cannot tell a correct ordering from a consistently wrong one. See
+ * `tests/format.spec.ts`.
+ *
+ * @param a - one string.
+ * @param b - the other.
+ * @returns negative, zero or positive in code-unit order.
+ */
+export function compareCodeUnits(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+/**
+ * Build the canonical query string, sorted by parameter name.
+ *
+ * ## Why byte order and not `localeCompare`
+ *
+ * The specification sorts by code point. Locale-aware collation disagrees with
+ * it on mixed case: `Zebra` sorts *before* `apple` by code unit and *after* it
+ * under the default locale. The signed string would then differ from the one
+ * the gateway rebuilds from the same URL, and the request fails to authenticate
+ * with nothing in the error naming the sort.
+ *
+ * Every caller in this repo passes lowercase ASCII parameter names today, which
+ * is why this survived; `openapi_request` takes a URL from the model, so mixed
+ * case reaches this path from outside.
+ *
+ * @param query - the query parameters.
+ * @returns the canonical string, `k=v&k=v`, with both sides URL-encoded.
+ */
+export function canonicalQuery(query: Record<string, string>): string {
+  return Object.entries(query)
+    .sort(([a], [b]) => compareCodeUnits(a, b))
+    .map(([k, v]) => `${urlEncode(k)}=${urlEncode(v)}`)
+    .join('&')
+}
+
+/**
  * Sign an HTTP request with SDK-HMAC-SHA256.
  *
  * @param method - HTTP method (GET, POST, ...).
@@ -77,12 +118,7 @@ export function sign(
   credentials: SignCredentials,
 ): SignedHeaders {
   const ts = sdkTimestamp()
-
-  // Canonical query string (sorted keys)
-  const cqs = Object.entries(query)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([k, v]) => `${urlEncode(k)}=${urlEncode(v)}`)
-    .join('&')
+  const cqs = canonicalQuery(query)
 
   // Canonical URI: path segments URL-encoded, joined with /, trailing /
   const curi = '/' + path.split('/').filter(Boolean).map(urlEncode).join('/') + '/'

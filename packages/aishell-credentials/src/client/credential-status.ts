@@ -5,17 +5,16 @@
  * presentation: the presence descriptor the Host reports, the verdict its route
  * answers with, and the link to where a credential comes from.
  *
- * ## Why it exists
+ * ## Why it is its own module
  *
- * Four modules need these, and every one of them used to reach into
- * `AishellCredentialsSection.tsx` for them — two chips and the composer form
- * importing from a component they do not render. That file is gone now (the
- * form replaced it), and the shared contract stays here: a module neither the
- * form nor the chips owns. Same reasoning as `huawei-mark.ts`: the second
+ * Several modules need these — two chips and the form — and none of them owns
+ * the other. A shared contract belongs in a file that no consumer is the author
+ * of; importing it from one component would make that component's internals a
+ * public interface by accident. Same reasoning as `huawei-mark.ts`: the second
  * consumer is when the shared part earns its own module.
  *
- * The paragraph that follows each is the contract the Host half implements; it
- * is stated here because this file is now where both sides read it.
+ * The paragraph that follows each declaration is the contract the Host half
+ * implements; it is stated here because this file is where both sides read it.
  *
  * @module @huaweidevtools/aishell-dsh-client-credentials/client/credential-status
  */
