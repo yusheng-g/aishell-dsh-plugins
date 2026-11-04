@@ -27,6 +27,7 @@ import type { InjectFace, PropsRuntime, PropsLocale, TranslateNS } from '@deepse
 // Type-only: merges the `aishell` key into LocaleNamespaceMap.
 import type {} from './locales.ts'
 import { usePermissionMode } from './permission-mode.ts'
+import { PermissionRiskDialog } from './PermissionRiskDialog.tsx'
 import { CHIP_CLASS, HUAWEI_LOGO_PATH, HUAWEI_RED } from './huawei-mark.ts'
 import type { CredentialStatus } from './credential-status.ts'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -70,8 +71,10 @@ export function AishellAccountHint(props: AishellAccountHintProps): ReactNode {
   const t = props.t
   // Bound in apply: opens the credential form in this conversation.
   const openCredentialForm = props.openCredentialForm
-  // Shared with the hero chip so the two surfaces cannot drift apart.
-  const { mode, busy, toggle } = usePermissionMode()
+  // Shared with the hero chip so the two surfaces cannot drift apart. The
+  // read-write risk gate's state comes back with the mode: both chips drive the
+  // same host-side switch, so the confirmation is owned once, here.
+  const { mode, busy, toggle, confirmation, cancelConfirmation, confirmToggle } = usePermissionMode()
 
   // Promote the host dock container to a flex row: chip right, ContextMeter
   // left. The host owns the container's class-based styles; inline `display`
@@ -192,6 +195,12 @@ export function AishellAccountHint(props: AishellAccountHintProps): ReactNode {
               : t('mode.readwrite')}
         </button>
       )}
+      <PermissionRiskDialog
+        confirmation={confirmation}
+        onCancel={cancelConfirmation}
+        onConfirm={confirmToggle}
+        t={t}
+      />
     </div>
   )
 }

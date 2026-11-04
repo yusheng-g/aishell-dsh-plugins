@@ -45,6 +45,7 @@ import type {} from './locales.ts'
 import type { CredentialStatus } from './credential-status.ts'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { usePermissionMode } from './permission-mode.ts'
+import { PermissionRiskDialog } from './PermissionRiskDialog.tsx'
 import { CHIP_CLASS, HUAWEI_LOGO_PATH, HUAWEI_RED } from './huawei-mark.ts'
 import type { OpenCredentialFormCallback } from './AishellAccountHint.tsx'
 
@@ -71,7 +72,7 @@ export function AishellHeroChip(props: AishellHeroChipProps): ReactNode {
   // whole dock band — the crash the first end-to-end run caught.
   const blank = props.useSession(session => session.blank)
   const status = props.useCredentials(snapshot => snapshot)
-  const { mode, busy, toggle } = usePermissionMode()
+  const { mode, busy, toggle, confirmation, cancelConfirmation, confirmToggle } = usePermissionMode()
   const t = props.t
   // Bound in apply: opens the credential form in this conversation.
   const openCredentialForm = props.openCredentialForm
@@ -294,6 +295,12 @@ export function AishellHeroChip(props: AishellHeroChipProps): ReactNode {
               : t('mode.readwrite')}
         </button>
       )}
+      <PermissionRiskDialog
+        confirmation={confirmation}
+        onCancel={cancelConfirmation}
+        onConfirm={confirmToggle}
+        t={t}
+      />
     </div>
   )
 }

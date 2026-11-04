@@ -20,6 +20,18 @@ export const zh = {
   'mode.switchToReadonly': '切换为只读模式',
   'mode.switchToReadwrite': '切换为读写模式',
 
+  // The read-write risk gate — shown before the mode escalates.
+  'mode.confirm.title': '确认切换为读写模式？',
+  'mode.confirm.description':
+    '切换为读写后，智能体可以直接变更你的华为云账号，包括：创建、修改和删除云资源；'
+    + '变更安全组、网络与权限配置，可能导致服务中断；'
+    + '按实际用量产生费用，资源在销毁前会持续计费；'
+    + '被删除的资源通常无法恢复。',
+  'mode.confirm.acknowledge': '我已了解上述影响，并愿意继续',
+  'mode.confirm.cancel': '保持只读',
+  'mode.confirm.enable': '切换为读写',
+  'mode.confirm.close': '关闭',
+
   // Credential form — hint and field copy shared by both entry paths.
   'section.credentials.hint.prefix': '建议从',
   'section.credentials.hint.link': 'API Explorer',
@@ -106,6 +118,19 @@ export const en = {
   'mode.unavailable.hint': 'Could not read the permission mode; the toggle is unavailable',
   'mode.switchToReadonly': 'Switch to read-only mode',
   'mode.switchToReadwrite': 'Switch to read-write mode',
+
+  // The read-write risk gate — shown before the mode escalates.
+  'mode.confirm.title': 'Switch to read-write?',
+  'mode.confirm.description':
+    'In read-write mode the agent can change your Huawei Cloud account directly: '
+    + 'create, modify and delete cloud resources; '
+    + 'change security groups, networking and permission settings, which can interrupt running services; '
+    + 'incur charges based on actual usage, with resources billed until they are destroyed; '
+    + 'and delete resources that usually cannot be recovered. ',
+  'mode.confirm.acknowledge': 'I understand these impacts and want to continue',
+  'mode.confirm.cancel': 'Stay read-only',
+  'mode.confirm.enable': 'Switch to read-write',
+  'mode.confirm.close': 'Close',
 
   // Credential form — hint and field copy shared by both entry paths.
   'section.credentials.hint.prefix': 'Obtain temporary credentials from',
