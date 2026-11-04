@@ -1,0 +1,15 @@
+# aishell-deploy bundle patch: mounts the Huawei Cloud tools.
+#
+# The row carries no `config`: the defaults (region cn-north-4, 60 s per call,
+# the shared `aishell-dsh` credential store) are what a deployment wants, and
+# the settings surface is where they are changed.
+#
+# This plugin registers tools on `ctx.tools` and one Host route on
+# `ctx.connection.fetch` (`api/aishell/permission`). It spawns nothing.
+#
+# Mount `aishell-credentials` alongside it: that package owns the AK/SK form
+# and the `aishell__auth` tool. Without it this plugin still registers its
+# tools, but every call fails with "not authenticated" until credentials exist.
+- insert:
+    - id: aishell-deploy
+      name: '@huaweidevtools/aishell-dsh-deploy'
