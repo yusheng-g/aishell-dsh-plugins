@@ -12,6 +12,7 @@ patchFrom:
   - ../aishell-brand
   - ../aishell-deploy
   - ../aishell-huaweicloud-docs
+  - ../aishell-handbook
   - ../aishell-e2b
 deps:
   - ../credentials-store
@@ -20,6 +21,7 @@ deps:
   - ../aishell-brand
   - ../aishell-deploy
   - ../aishell-huaweicloud-docs
+  - ../aishell-handbook
   - ../aishell-e2b
 override:
   # The official base pins the entry-point default to deepseek-official /

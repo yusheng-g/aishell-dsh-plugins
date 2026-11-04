@@ -28,6 +28,11 @@
     - id: aishell-huaweicloud-docs
       name: '@huaweidevtools/aishell-dsh-huaweicloud-docs'
 
+# from ../aishell-handbook
+- insert:
+    - id: aishell-handbook
+      name: '@huaweidevtools/aishell-dsh-handbook'
+
 # from ../aishell-e2b
 - insert:
     - id: aishell-e2b
