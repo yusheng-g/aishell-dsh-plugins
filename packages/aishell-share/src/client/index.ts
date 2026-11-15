@@ -136,7 +136,12 @@ export function apply(ctx: ClientContext): void {
       // The copy is a stored session, so this is the ordinary navigation the
       // sidebar performs when a row is clicked.
       const ui = ctx.get('uiWorkspace') as { openSession: (id: string) => void } | undefined
-      ui?.openSession(sessionId)
+      // The Host write completed, but this client's session-list snapshot
+      // still predates it and sessions.retain rejects ids absent from both
+      // the live set and the summaries — so the open must land after a list
+      // refresh, not before it.
+      const sessions = ctx.get('sessions') as { refresh: () => Promise<void> } | undefined
+      void sessions?.refresh().catch(() => undefined).then(() => { ui?.openSession(sessionId) })
     },
   }
 
