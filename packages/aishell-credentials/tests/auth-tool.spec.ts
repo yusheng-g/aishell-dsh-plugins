@@ -45,6 +45,7 @@ const { registerAuthTool, AUTH_TOOL_NAME } = await import('../src/auth-tool.ts')
 /** Definitions registered on a stub tool registry. */
 let definitions: Array<{
   name: string
+  description: string
   parameters: Record<string, unknown>
   output: { render: (args: unknown, value: unknown) => Array<{ type: string, text: string }> }
   execute: (args: unknown, exec: unknown) => Promise<unknown>
@@ -427,6 +428,38 @@ describe('auth tool — waiting on the form', () => {
 
     await expect(tool().execute({}, {})).rejects.toThrow(/not attached to a conversation/)
     expect(formRequests).toEqual([])
+  })
+
+  it('names both working paths when no form can exist (no-session failure text)', async () => {
+    // The failure text is the model's only guidance in formless profiles
+    // (ACP/SDK/CI): it must name the form for browser users AND the
+    // `aishell credentials set` command for everyone else, because pointing
+    // a formless user at a form they cannot open is a dead end. Assert both
+    // so a future reword cannot quietly drop one path.
+    mount(new MemoryBackend())
+
+    const error = await tool().execute({}, {}).then(
+      () => undefined,
+      (e: unknown) => e as Error,
+    )
+    expect(error).toBeInstanceOf(Error)
+    expect(error!.message).toMatch(/credential form/)
+    expect(error!.message).toMatch(/aishell credentials set/)
+    expect(error!.message).not.toMatch(/form themselves/)
+  })
+
+  it('tool description names both the form path and the formless command', async () => {
+    // The description is what the model reads BEFORE deciding to call auth;
+    // in a formless profile it is the only hint that the form half of the
+    // old wording does not apply. Both surfaces must be present, and the
+    // unconditional "opens the form and waits" phrasing — wrong wherever no
+    // browser page exists — must be gone.
+    mount(new MemoryBackend())
+
+    const description: string = tool().description
+    expect(description).toMatch(/credential form/)
+    expect(description).toMatch(/aishell credentials set/)
+    expect(description).not.toMatch(/Opens the credential form and waits for the user to finish/)
   })
 
   it('reports a stopped turn the same way as a cancel', async () => {
