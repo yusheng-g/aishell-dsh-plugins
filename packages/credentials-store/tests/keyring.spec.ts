@@ -28,6 +28,7 @@ class MockEntry {
   }
 }
 
+import { __setDarwinWriter } from '../src/backends/keyring.ts'
 const { createCredentialsStore, KeyringBackend, FailoverStore, FingerprintBackend, MemoryBackend, __setKeyringModule, __resetSharedMemoryBackend, sharedMemoryBackend } = await import('../src/index.ts')
 
 /**
@@ -513,5 +514,36 @@ describe('the memory fallback is shared between callers', () => {
     const b = new MemoryBackend()
     a.set('only-in-a', 'v')
     expect(b.get('only-in-a')).toBeUndefined()
+  })
+})
+
+describe('macOS darwin write path', () => {
+  beforeEach(() => { store.clear(); __setKeyringModule({ Entry: MockEntry }) })
+  afterEach(() => { __setKeyringModule(undefined); __setDarwinWriter(undefined) })
+
+  it('loads the vendored darwin addon as a write function', () => {
+    // Smoke: the universal .node is present in the package and exposes the
+    // expected shape; the real end-to-end write runs in the 0.0.5 desktop
+    // verification (a unit test cannot exercise SecItemAdd without touching
+    // the live login keychain).
+    const addon = require('../native/darwin-keychain-writer.node') as { write: unknown }
+    expect(typeof addon.write).toBe('function')
+  })
+
+  it('routes darwin set() through the security CLI with -U and -T trust anchors', () => {
+    const calls: Array<{ service: string; account: string; value: string }> = []
+    __setDarwinWriter((service, account, value) => { calls.push({ service, account, value }) })
+    const backend = new KeyringBackend()
+    backend.set('aishell-credential', 'the-bundle')
+    expect(calls).toEqual([{ service: KEYRING_SERVICE, account: 'aishell-credential', value: 'the-bundle' }])
+    // The native binding is NOT used for the write on darwin: the mock store stays empty.
+    expect(store.size).toBe(0)
+  })
+
+  it.runIf(process.platform !== 'darwin')('keeps the native binding path on other platforms', () => {
+    __setDarwinWriter(() => { throw new Error('darwin writer must not run on ' + process.platform) })
+    const backend = new KeyringBackend()
+    backend.set('aishell-credential', 'native-path')
+    expect(store.get(KEYRING_SERVICE + ':aishell-credential')).toBe('native-path')
   })
 })

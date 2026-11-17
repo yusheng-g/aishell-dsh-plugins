@@ -28,6 +28,7 @@
  * caller knows the store is unavailable.
  */
 
+import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { KEYRING_SERVICE } from '../scope.ts'
 import type { CredentialsStore, CredentialsStoreConfig } from '../index.ts'
@@ -97,6 +98,27 @@ export class KeyringBackend implements CredentialsStore {
 
   set(account: string, value: string): void {
     if (value.length === 0) throw new Error('credential value must be non-empty')
+    // macOS writes take the trusted-ACL path, not the native binding: a
+    // keychain item's "Always Allow" record is anchored on the writing
+    // app's code identity, and the native binding writes without any
+    // trusted-app list, so the first credentials read after every install
+    // or upgrade re-prompts the login password. The write goes through
+    // the vendored N-API addon first (native/darwin-keychain-writer.node,
+    // universal binary, source beside it): SecItemAdd with a SecAccess
+    // whose ACL trusts the AI Shell binary (process.execPath — the Host
+    // runs it under ELECTRON_RUN_AS_NODE), so the item never prompts for
+    // its own app to read itself back, across upgrades (the trust record
+    // matches the certificate root, not the build's cdhash). The secret
+    // stays in process memory end to end — napi string -> CFData ->
+    // SecItemAdd — never argv. The addon's write is create-or-replace
+    // (delete + add: SecItemUpdate cannot change kSecAttrAccess), keeping
+    // the same re-trust-on-every-write self-healing as the CLI's -U. If
+    // the addon cannot load (removed binary, wrong arch) the write falls
+    // back to the `security` CLI path — same ACL via -U -T, but the value
+    // passes as one argv entry to a direct execFile, briefly visible to
+    // local `ps`. Any failure throws, matching the store contract
+    // FailoverStore relies on.
+    if (process.platform === 'darwin') return writeDarwin(this.serviceName, account, value)
     new this.Entry(this.serviceName, account, this.options).setPassword(value)
   }
 
@@ -125,4 +147,54 @@ export class KeyringBackend implements CredentialsStore {
       return false
     }
   }
+}
+
+/** Test hook: intercept the darwin `security` invocation (cannot vi.mock execFile). */
+let darwinWriter: ((service: string, account: string, value: string) => void) | undefined
+
+/** @internal Test hook: inject a fake darwin write path. */
+export function __setDarwinWriter(mock: ((service: string, account: string, value: string) => void) | undefined): void {
+  darwinWriter = mock
+}
+
+/** The vendored addon's shape (native/darwin-keychain-writer.node). */
+type DarwinKeychainWriter = { write(service: string, account: string, value: string, trustedPath: string): number }
+
+let darwinAddon: DarwinKeychainWriter | undefined | false
+
+/** Load the vendored addon once; `false` (sticky) when it cannot load — the CLI fallback then owns every write. */
+function loadDarwinAddon(): DarwinKeychainWriter | undefined {
+  if (darwinAddon !== undefined) return darwinAddon || undefined
+  try {
+    const addon = require('../native/darwin-keychain-writer.node') as DarwinKeychainWriter
+    darwinAddon = typeof addon.write === 'function' ? addon : false
+  } catch {
+    darwinAddon = false
+  }
+  return darwinAddon || undefined
+}
+
+/**
+ * macOS write path — see {@link KeyringBackend.set} for the rationale.
+ * @param service - The keychain service name (the store's shared one).
+ * @param account - The account (item) name inside the service.
+ * @param value - The secret to store; non-empty by contract.
+ * @throws the addon's OSStatus (mapped) or the CLI's exit so the failover backend takes over.
+ */
+function writeDarwin(service: string, account: string, value: string): void {
+  if (darwinWriter !== undefined) { darwinWriter(service, account, value); return }
+  const addon = loadDarwinAddon()
+  if (addon !== undefined) {
+    const status = addon.write(service, account, value, process.execPath)
+    if (status !== 0) throw new Error(`darwin keychain write failed (OSStatus ${status})`)
+    return
+  }
+  execFileSync('/usr/bin/security', [
+    'add-generic-password', '-U',
+    '-s', service,
+    '-a', account,
+    '-w', value,
+    '-T', process.execPath,
+    '-T', '/usr/bin/security',
+  ], { stdio: ['ignore', 'ignore', 'pipe'] })
 }
