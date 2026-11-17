@@ -362,6 +362,11 @@ export class GatewayAdapter extends LlmAdapter {
   private requireCredentials(): SignCredentials {
     const creds = this.readCredentials()
     if (!creds) {
+      // No remediation text here: this error reaches the chat pane, and the
+      // message must describe the situation, not how to fix it — the auth
+      // tool owns the guidance (form for browser users, `aishell
+      // credentials set` for formless ones), and a second, drifting copy of
+      // that guidance here is how the two surfaces disagree later.
       throw new LlmError(
         'aishell-llm: not authenticated with Huawei Cloud IAM',
         'MISSING_CREDENTIAL',

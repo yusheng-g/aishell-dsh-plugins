@@ -19,9 +19,12 @@
  *   - With valid credentials: the account id, its name, and every visible
  *     project (each project's name is a region). That is what a deployment plan
  *     needs.
- *   - With none stored: a failure that asks, on the model's behalf, for the form
- *     to be opened. The form appears in the conversation; the model calls
- *     `auth` again after the person is done.
+ *   - With none stored: a failure that asks, on the model's behalf, for the
+ *     user to authenticate — by the form where one can appear (the form shows
+ *     in the conversation, and the model calls `auth` again after the person
+ *     is done), or by the `aishell credentials set` shell command where none
+ *     can (ACP/SDK/headless: the form is browser code, so a session without a
+ *     page cannot offer one).
  *   - With credentials the service rejects: the failure carries Huawei Cloud's
  *     reason, and the form is opened again so the person can correct them.
  *   - After the person cancelled: a terminal failure telling the model to stop
@@ -169,8 +172,11 @@ export function registerAuthTool(
         'Authenticate with Huawei Cloud IAM, then report the account: its id and name, and '
         + "every project visible to it (a project's name is a region; its id is what a "
         + 'region-scoped API needs). '
-        + 'Opens the credential form and waits for the user to finish — it does not return '
-        + 'until they have authenticated or cancelled.',
+        + 'Where the user has a browser (web/desktop), this opens the credential form and '
+        + 'waits for them to finish — it does not return until they have authenticated or '
+        + 'cancelled. Where no form can exist (ACP, SDK, headless/CI), the user configures '
+        + 'credentials out of band with the `aishell credentials set` shell command; the '
+        + 'stored pair is what this tool verifies, so call auth again after it succeeds.',
       parameters: AUTH_PARAMETERS,
       output: {
         // `authenticated` is always true on success: a failure is a rejection,
@@ -265,10 +271,17 @@ async function runAuth(
 
   // From here the call is blocked on a person.
   if (sessionId === undefined || sessionId === '') {
+    // The form is browser code: where no conversation is attached there is no
+    // page to render one in, and pointing the person at a form they cannot
+    // open is a dead end. Name the two working paths instead: a browser user
+    // opens the form themselves (a chip click in the web/desktop composer);
+    // a formless user (ACP/SDK/headless/CI) has the shell command.
     throw new Error(
       'Not authenticated with Huawei Cloud IAM, and this call is not attached to a '
-      + 'conversation, so the credential form cannot be shown. Ask the user to open the '
-      + 'credential form themselves, then call auth again.',
+      + 'conversation, so the credential form cannot be opened here. Ask the user to '
+      + 'configure credentials: in a browser session, open the credential form from the '
+      + 'composer; without one, run `aishell credentials set` in a terminal and answer the '
+      + 'prompts. Then call auth again.',
     )
   }
 
