@@ -10,12 +10,17 @@
 #     two never disagree.
 #   - `toolCallTimeoutMs` is 10 minutes: terraform_apply of a real network takes
 #     minutes, and a shorter budget reports a timeout on work still in progress.
-#   - `startupPosture` is `read_only`: a new Session may look at the account
-#     before anyone has decided it may change it. Set it to `read_write` in a
-#     deployment where every new conversation is expected to make changes.
-#     It decides what every Session begins with — a new one, or one the host
-#     restores at start — so changing it changes what a reopened conversation
-#     starts in. Within one run, a Session keeps the answer it was given.
+#   - `startupPosture` follows the launcher's --huaweicloud-permission flag:
+#     the AI Shell launcher exports HW_DEFAULT_PERMISSION for the launched
+#     process and the `!!js` expression reads it at profile load, so the
+#     posture every Session begins with is whatever the launch declared.
+#     Unset (a launch without the flag) falls back to `read_only` — the same
+#     safe direction the plugin itself fails. The value must stay a `!!js`
+#     expression: a literal would make the launcher flag silently stop
+#     working, and the plugins-repo rework (33a837e) removed the plugin's
+#     own env reader, so this config is the flag's only path. A deployment
+#     that wants every conversation read-write regardless of flags sets the
+#     literal `read_write` here instead.
 #
 # The credential store is the shared `aishell-dsh` one, read per call.
 #
@@ -28,3 +33,5 @@
 - insert:
     - id: aishell-deploy
       name: '@huaweidevtools/aishell-dsh-deploy'
+      config:
+        startupPosture: !!js "process.env.HW_DEFAULT_PERMISSION === 'read_write' ? 'read_write' : 'read_only'"

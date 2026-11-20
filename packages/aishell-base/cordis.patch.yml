@@ -22,6 +22,8 @@
 - insert:
     - id: aishell-deploy
       name: '@huaweidevtools/aishell-dsh-deploy'
+      config:
+        startupPosture: !!js "process.env.HW_DEFAULT_PERMISSION === 'read_write' ? 'read_write' : 'read_only'"
 
 # from ../aishell-huaweicloud-docs
 - insert:
