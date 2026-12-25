@@ -608,6 +608,10 @@ The scarce resource is the agent's context, not compute. Three consequences:
 A heavy dependency is instantiated once and released, because holding it costs
 more than rebuilding it and the cost is per-process, not per-use.
 
+The mechanisms behind these goals — the timeout and retry budgets, data
+reliability, observability, CI/CD and release, capacity and cost controls — are
+specified in `docs/design/engineering-quality.md`.
+
 ---
 
 ## 10. Correctness as an operating rule
