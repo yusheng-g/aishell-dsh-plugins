@@ -149,6 +149,8 @@ const DEPLOYMENT = `Deploying on Huawei Cloud.
 
 **The configuration is yours to write; its credential is not.** An access key never appears in a configuration file. The key pair belongs to the target, and the tools are handed it from there.
 
+**Read the provider's own examples before writing a resource block.** The provider publishes them in the \`examples/\` directory of \`huaweicloud/terraform-provider-huaweicloud\`, one directory per service (ecs, vpc, rds, …) — on GitCode at https://gitcode.com/huaweicloud/terraform-provider-huaweicloud (GitHub carries the same tree). The schema lists attributes one by one; an example shows how they combine — which ID a field takes (a subnet's id is not the ID an ELB wants), which fields must appear together. For each resource type the configuration uses, read that type's example first and follow its shape. Example files may carry \`access_key\` lines from the provider's own samples; ignore them — credentials come from the target, never from a \`.tf\` file.
+
 **Check the filing rule before choosing a region.** A site served from mainland China has a legal precondition that no configuration satisfies and that takes weeks to meet. Where the person has nothing filed, a server outside the mainland is often the answer — see the filing section before committing to a region.`
 
 /** What looking after an account that already runs something takes. */

@@ -26,17 +26,23 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { OPERATIONS_SECTION_NAME, registerCloudGuidance } from '../src/prompt.ts'
+import { DEPLOYMENT_SECTION_NAME, OPERATIONS_SECTION_NAME, registerCloudGuidance } from '../src/prompt.ts'
 
 /** Both target tools present: the operations block applies. */
 const TARGET_TOOLS = ['aishell__targets_run', 'aishell__targets_connect']
 
-/** Assemble the guidance and return the operations section's text. */
-async function operationsText(tools: readonly string[] = TARGET_TOOLS): Promise<string> {
+/**
+ * Assemble the guidance and return one section's text.
+ *
+ * @param name - the section to read.
+ * @param tools - the tool names the render scope reports.
+ * @returns that section's text, or the empty string when absent.
+ */
+async function guidanceText(name: string, tools: readonly string[] = TARGET_TOOLS): Promise<string> {
   const sections: { name: string, text: string }[] = []
   // The text callback receives the render scope; the blocks read `tools.get`
   // off it to decide whether they apply.
-  const renderScope = { tools: { get: (name: string) => (tools.includes(name) ? {} : undefined) } }
+  const renderScope = { tools: { get: (n: string) => (tools.includes(n) ? {} : undefined) } }
   const ctx = {
     inject: (_names: unknown, run: (scope: unknown) => void) => { run(ctx) },
     effect: (fn: () => void) => { fn() },
@@ -53,7 +59,12 @@ async function operationsText(tools: readonly string[] = TARGET_TOOLS): Promise<
     tools: renderScope.tools,
   }
   registerCloudGuidance(ctx as never)
-  return sections.find(section => section.name === OPERATIONS_SECTION_NAME)?.text ?? ''
+  return sections.find(section => section.name === name)?.text ?? ''
+}
+
+/** Assemble the guidance and return the operations section's text. */
+async function operationsText(tools: readonly string[] = TARGET_TOOLS): Promise<string> {
+  return await guidanceText(OPERATIONS_SECTION_NAME, tools)
 }
 
 describe('operations guidance', () => {
@@ -97,5 +108,24 @@ describe('operations guidance', () => {
     // A read-only account still gets the text — but a shell with neither tool
     // must not carry instructions it cannot act on.
     expect(await operationsText([])).toBe('')
+  })
+})
+
+describe('deployment guidance', () => {
+  /** The tool set that makes the deployment block apply. */
+  const DEPLOYMENT_TOOLS = ['aishell__targets_run', 'aishell__target_credential']
+
+  it('points at the provider examples before a resource block is written', async () => {
+    const text = await guidanceText(DEPLOYMENT_SECTION_NAME, DEPLOYMENT_TOOLS)
+    expect(text).toMatch(/Read the provider's own examples before writing a resource block/u)
+    expect(text).toContain('https://gitcode.com/huaweicloud/terraform-provider-huaweicloud')
+    expect(text).toMatch(/examples\//u)
+  })
+
+  it('says the examples show what the schema cannot, and ignores sample credentials', async () => {
+    const text = await guidanceText(DEPLOYMENT_SECTION_NAME, DEPLOYMENT_TOOLS)
+    expect(text).toMatch(/shows how they combine/u)
+    expect(text).toMatch(/ignore them/u)
+    expect(text).toMatch(/never from a `\.tf` file/u)
   })
 })
