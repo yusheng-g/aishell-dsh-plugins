@@ -6,9 +6,16 @@
 # override: id-targeted rows whose whole config this layer replaces (rendered
 #   as `- id: <row> / config: {...}`); the value is inline YAML.
 # disable: id-targeted upstream rows switched off in the composed profile.
+#
+# ../aishell-credentials is the form half of a live mechanism, not a dead-domain
+# plugin: every connector with a form enrollment (huaweicloud, ssh, mysql,
+# redis, kubernetes) asks through the `aishell/credential-request` waterfall,
+# and this is the package that answers by drawing the form in the browser.
+# Without it there is no UI path to file a connector credential at all.
 patchFrom:
   - ../aishell-brand
   - ../aishell-recents
+  - ../aishell-credentials
   - ../aishell-connectors
   - ../aishell-huaweicloud
   - ../aishell-ssh
@@ -23,6 +30,7 @@ deps:
   - ../credentials-store
   - ../aishell-brand
   - ../aishell-recents
+  - ../aishell-credentials
   - ../aishell-connectors
   - ../aishell-huaweicloud
   - ../aishell-ssh

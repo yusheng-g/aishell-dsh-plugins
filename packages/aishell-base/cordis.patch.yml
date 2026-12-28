@@ -13,6 +13,11 @@
     - id: aishell-recents
       name: '@huaweidevtools/aishell-dsh-recents'
 
+# from ../aishell-credentials
+- insert:
+    - id: aishell-client-credentials
+      name: '@huaweidevtools/aishell-dsh-client-credentials'
+
 # from ../aishell-connectors
 - insert:
     - id: aishell-connectors

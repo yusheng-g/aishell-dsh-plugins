@@ -28,6 +28,7 @@
     "@huaweidevtools/aishell-dsh-credentials-store": "workspace:*",
     "@huaweidevtools/aishell-dsh-brand": "workspace:*",
     "@huaweidevtools/aishell-dsh-recents": "workspace:*",
+    "@huaweidevtools/aishell-dsh-client-credentials": "workspace:*",
     "@huaweidevtools/aishell-dsh-connectors": "workspace:*",
     "@huaweidevtools/aishell-dsh-huaweicloud": "workspace:*",
     "@huaweidevtools/aishell-dsh-ssh": "workspace:*",
