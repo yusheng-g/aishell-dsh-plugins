@@ -15,4 +15,4 @@
  */
 
 /** This build's version, as stamped from the package manifest. */
-export const VERSION = '0.0.45'
+export const VERSION = '0.0.46'
