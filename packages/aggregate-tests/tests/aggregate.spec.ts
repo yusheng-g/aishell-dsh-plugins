@@ -201,17 +201,23 @@ describe('aggregate generator — the real aishell-base manifest', () => {
     expect(patch).toContain('timeoutMillis: 3000')
   })
 
-  it('no longer mounts the dead-domain plugins', () => {
-    // The gateway, sandbox, share, client-credentials form, and OIDC login
-    // all spoke to subdomains that are gone, so their rows must stay out of
-    // the bundle's insert list entirely — not disabled, absent. The source
-    // packages remain in the repository for a future re-install.
+  it('mounts only the live plugins: no dead-domain rows, credential form present', () => {
+    // The gateway, sandbox, share, and OIDC login all spoke to subdomains that
+    // are gone, so their rows must stay out of the bundle's insert list
+    // entirely — not disabled, absent. The source packages remain in the
+    // repository for a future re-install.
     const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
     const patch = readFileSync(join(repoRoot, 'packages/aishell-base/cordis.patch.yml'), 'utf8')
-    for (const row of ['aishell-llm', 'aishell-client-credentials', 'aishell-e2b', 'aishell-share', 'aishell-oidc']) {
+    for (const row of ['aishell-llm', 'aishell-e2b', 'aishell-share', 'aishell-oidc']) {
       expect(patch).not.toContain(`- id: ${row}`)
     }
-    // The credential store stays: connectors reads it at runtime.
+    // The credential store stays: connectors reads it at runtime. The
+    // credential form stays too: every connector with a form enrollment
+    // (huaweicloud, ssh, mysql, redis, kubernetes) asks through the
+    // `aishell/credential-request` waterfall, and the form package is the one
+    // answerer — without it there is no UI path to file a connector
+    // credential. Losing it again would ship exactly that hole.
     expect(patch).toContain('- id: aishell-connectors')
+    expect(patch).toContain('- id: aishell-client-credentials')
   })
 })
